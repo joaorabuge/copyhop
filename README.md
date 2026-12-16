@@ -5,18 +5,18 @@
 Trace one generated file through GitHub Actions and Docker `COPY`.
 See where its path first goes wrong and try a suggested fix in memory.
 
-**Private offline preview · 0.1.1-rc.3**
+**Private offline preview · 0.1.1-rc.4**
 
 Open the supplied HTML in your browser after checking its digest. The file
 runs offline without installation, an account or a server. Analysis stays
 on your device. If you have the source, see the build instructions below.
 
-Future release links, unavailable during private review · [Offline HTML](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1-rc.3/copyhop-0.1.1-rc.3.html) · [SHA-256 file](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1-rc.3/copyhop-0.1.1-rc.3.html.sha256)
+Future release links, unavailable during private review · [Offline HTML](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1-rc.4/copyhop-0.1.1-rc.4.html) · [SHA-256 file](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1-rc.4/copyhop-0.1.1-rc.4.html.sha256)
 
-**SHA-256 for `copyhop-0.1.1-rc.3.html`**
+**SHA-256 for `copyhop-0.1.1-rc.4.html`**
 
 ```text
-9ea21d599e0353558d5c411202011cc5e172ce4f7f7a5a8f87aef6e841d75dc3
+7e5f6b3b91bf077a43bd6a952ca3929e19bf440b63ba9e0a3c898170d0ce4244
 ```
 
 <details>
@@ -25,11 +25,11 @@ Future release links, unavailable during private review · [Offline HTML](https:
 Save both files in the same folder and run this from that folder on Linux.
 
 ```sh
-sha256sum --check copyhop-0.1.1-rc.3.html.sha256
+sha256sum --check copyhop-0.1.1-rc.4.html.sha256
 ```
 
-On macOS, use `shasum -a 256 copyhop-0.1.1-rc.3.html`. In PowerShell, use
-`Get-FileHash -Algorithm SHA256 copyhop-0.1.1-rc.3.html`. Compare all 64
+On macOS, use `shasum -a 256 copyhop-0.1.1-rc.4.html`. In PowerShell, use
+`Get-FileHash -Algorithm SHA256 copyhop-0.1.1-rc.4.html`. Compare all 64
 characters with the digest above, ignoring letter case. Stop if it differs.
 If your browser blocks local files, follow your device policy.
 
@@ -87,6 +87,7 @@ No runner, shell command or Docker build from your workflow is executed.
    transfer, use its path just before the build. Select **Trace file**.
 
 Replacing a workflow puts earlier Dockerfile and ignore inputs on hold.
+This includes pastes that leave only spaces or line breaks at the edges.
 Reopen them or choose **Clear retained inputs** and supply the current files.
 Recheck the generated path if you reuse it across workflows.
 

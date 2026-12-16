@@ -303,8 +303,10 @@ async function copyReport() {
     'Expected Dockerfile path · ' + (report.inputs.expectedDockerfile ?? 'Unresolved'),
     'Build job · ' + (report.inputs.job ?? 'Unresolved'),
     'Artifact selector · ' + (report.inputs.artifact || 'No resolved selection'),
-    ...report.steps.map(s => [s.title, s.status, s.path, s.source && names[s.source] +
-      (s.line ? ':' + s.line : ''), s.detail, s.status === 'unknown' && s.hint].filter(Boolean).join(' · ')),
+    ...report.steps.map(s => s.id === 'ignore' && s.status === 'pass' && report.inputs.ignore === null
+      ? 'Ignore rules · assumed · No ignore rules supplied.'
+      : [s.title, s.status, s.path, s.source && names[s.source] +
+        (s.line ? ':' + s.line : ''), s.detail, s.status === 'unknown' && s.hint].filter(Boolean).join(' · ')),
     'Static trace. Assumes the generated file exists and the selected steps run.',
     'A direct COPY match does not guarantee inclusion in the final image.']
     .map(line => line.replace(/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/g, ' ')).join('\n')
@@ -372,7 +374,15 @@ async function importFiles(files) {
     batch[kind] = { text, name: f.name }
   }
   const replaced = Object.keys(batch).filter(key => supplied.has(key) && data[key])
-  if (replaced.length && !confirm('Replace your current ' + replaced.map(key => names[key]).join(', ') + '?')) return
+  if (replaced.length) {
+    let message = 'Replace your current ' + replaced.map(key => names[key]).join(', ') + '?'
+    if (replaced.includes('dockerfile') && !batch.workflow) {
+      const kept = ['workflow', 'ignore'].filter(key => supplied.has(key) && !batch[key])
+      if (kept.length) message += '\nThis keeps the current ' +
+        kept.map(key => roles[key].toLowerCase() + ' (' + names[key] + ')').join(' and ') + '.'
+    }
+    if (!confirm(message)) return
+  }
   clearExampleInputs()
   if (batch.workflow) replacingWorkflow()
   if (batch.dockerfile) {
@@ -427,8 +437,14 @@ dockerPath.oninput = () => {
   invalidate()
 }
 let replacingSource = false
-source.onbeforeinput = () => {
-  if (source.value && source.selectionStart === 0 && source.selectionEnd === source.value.length) replacingSource = true
+// A paste can replace the entire document while leaving edge whitespace unselected.
+function pasteReplacesSource() {
+  const { value, selectionStart, selectionEnd } = source
+  return !value.slice(0, selectionStart).trim() && !value.slice(selectionEnd).trim()
+}
+source.onbeforeinput = e => {
+  replacingSource = e.inputType === 'insertFromPaste' ? pasteReplacesSource()
+    : source.selectionStart === 0 && source.selectionEnd === source.value.length
 }
 source.oninput = e => {
   const whole = replacingSource || !source.value || !data[tab]
@@ -463,7 +479,7 @@ source.onpaste = file.onpaste = dockerPath.onpaste = e => {
     e.preventDefault()
     const limit = field !== source ? 'one path up to 1,024 characters' : 'text up to 262,144 characters'
     invalidate('Paste cancelled', 'Use ' + limit + '. The current inputs are unchanged.')
-  } else replacingSource = field === source && !kept
+  } else replacingSource = field === source && pasteReplacesSource()
 }
 file.oninput = () => {
   supplied.add('path')

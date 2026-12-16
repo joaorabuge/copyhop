@@ -31,7 +31,10 @@ the other inputs. Replacing a supplied workflow resets job and artifact
 options and puts earlier Dockerfile and ignore inputs on hold. Reopen or
 clear them and check the reused generated path. **New trace** clears all
 inputs and options. Confirm the full path for pasted or nested Dockerfiles.
-An empty ignore tab means no rules.
+A paste that leaves only whitespace outside the selection replaces the
+whole input. When no ignore file is supplied, the browser report labels
+the absence of rules as an assumption. An explicitly supplied empty
+ignore file counts as an input.
 
 ## Inputs and stage boundaries
 
