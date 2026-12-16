@@ -88,6 +88,16 @@ test('published example traces both paths, fixes Git context and replays to COPY
   assert.match(options.dockerfile.split('\n')[stage(replay, 'copy').line - 1], /COPY/)
 })
 
+test('a stale Git copy can build successfully and an intermediate COPY can miss the final image', () => {
+  const loss = stopped(run(chain({ context: null })), 'blocked', 'context', 'git-context')
+  assert.match(loss.detail, /generated/i)
+  assert.match(loss.detail, /older.*same path/i)
+  assert.match(loss.detail, /build.*(?:pass|succeed)/i)
+  const report = run(chain(), { dockerfile: 'FROM scratch AS early\nCOPY dist/app.js /app.js\nFROM scratch' })
+  assert.equal(report.status, 'pass')
+  assert.match(stage(report, 'copy').detail, /final (?:stage|image)/i)
+})
+
 test('two replays isolate Git context first and then the missing restore directory', () => {
   const original = chain({ download: 'name: site', context: null }).replaceAll('\n', '\r\n')
   const first = run(original)
@@ -276,13 +286,46 @@ test('a lone declared upload does not prove the number of matches for unnamed do
   assert.equal(stage(v4, 'download').path, 'dist/site/app.js')
 })
 
-test('unresolved selectors, booleans, refs, matrix jobs and paths stop without speculative fixes', () => {
+test('an unresolved pattern stops at its download line without guessing a source upload', () => {
+  for (const upload of [undefined, 'name: site\npath: ' + dynamic]) {
+    const yaml = chain({ upload, download: 'path: dist/\npattern: si*' })
+    const report = run(yaml)
+    const stop = stopped(report, 'unknown', 'download', 'unresolved-download')
+    assert.equal(stage(report, 'upload').status, 'skipped')
+    assert.equal(stage(report, 'upload').path, undefined)
+    assert.equal(stop.source, 'workflow')
+    assert.match(yaml.split('\n')[stop.line - 1], /pattern: si\*/)
+    assert.match(stop.detail, /pattern/i)
+    assert.match(stop.hint, /name/i)
+  }
+})
+
+test('a literal download name takes precedence over the pattern, even when it mismatches', () => {
+  const named = name => chain({ download: 'pattern: other*\nname: ' + name + '\npath: dist/' })
+  assert.equal(run(named('site')).status, 'pass')
+  const yaml = named('other')
+  const stop = stopped(run(yaml), 'blocked', 'download', 'name-mismatch')
+  assert.match(yaml.split('\n')[stop.line - 1], /name: other/)
+})
+
+test('other unresolved selectors point to the exact download field without echoing its value', () => {
+  for (const [field, value] of [
+    ['name', dynamic], ['artifact-ids', '39172'], ['run-id', '32981'],
+    ['repository', 'private/sample'], ['github-token', 'private-marker']
+  ]) {
+    const yaml = chain({ download: 'path: dist/\n' + field + ': ' + value })
+    const report = run(yaml)
+    const stop = stopped(report, 'unknown', 'download', 'unresolved-download')
+    assert.equal(stage(report, 'upload').status, 'skipped')
+    assert.equal(yaml.split('\n')[stop.line - 1].trim(), field + ': ' + value)
+    assert.ok(!JSON.stringify(report).includes(value))
+  }
+})
+
+test('unresolved booleans, refs, matrix jobs and paths stop without speculative fixes', () => {
   for (const [workflow, id] of [
     [chain({ upload: 'path: dist\ninclude-hidden-files: ' + dynamic }), 'upload'],
     [chain({ upload: 'path: ' + dynamic }), 'upload'],
-    [chain({ download: 'name: ' + dynamic }), 'upload'],
-    [chain({ download: 'pattern: site*' }), 'upload'],
-    [chain({ download: 'name: site\nrun-id: 123' }), 'upload'],
     [chain({ download: 'name: site\npath: ' + dynamic }), 'download'],
     [chain({ download: 'merge-multiple: ' + dynamic }), 'download'],
     [chain({ context: dynamic }), 'context'],
@@ -394,5 +437,71 @@ test('wrapped null, numeric zero and empty string skip a step, unlike a nonempty
   }
   for (const expression of ["'false'", "'0'", '1', '0.1']) {
     assert.equal(run(withCondition(expression)).status, 'pass')
+  }
+})
+
+test('file input requires an exact workspace path, even if the basename looks right', () => {
+  const name = 'prod.Dockerfile'
+  const declared = 'docker/' + name
+  const yaml = chain().replace('context: .', 'context: .\n          file: ./' + declared)
+  for (const dockerfilePath of [undefined, null, '', 'Dockerfile', name, 'other/' + name, '../' + declared, 'Docker/' + name]) {
+    const report = run(yaml, { dockerfilePath })
+    const step = stopped(report, 'unknown', 'context', 'dockerfile-mismatch')
+    assert.match(yaml.split('\n')[step.line - 1], /file:/)
+    assert.equal(report.inputs.expectedDockerfile, declared)
+  }
+  const sources = { workflow: 'B.yml', dockerfile: name, ignore: null }
+  const result = run(yaml, { dockerfilePath: './docker//./' + name, dockerfileName: name, sources })
+  assert.equal(result.status, 'pass')
+  assert.equal(result.inputs.dockerfilePath, declared)
+  assert.equal(result.inputs.workflow, 'B.yml')
+  assert.equal(result.inputs.dockerfile, name)
+  assert.equal(result.inputs.ignore, null)
+  stopped(run(yaml, { dockerfilePath: declared, dockerfileName: 'Dockerfile' }), 'unknown', 'context', 'dockerfile-mismatch')
+})
+
+test('anonymous text and stale inputs need a fresh association even at the default path', () => {
+  stopped(run(chain(), { dockerfilePath: null }), 'unknown', 'context', 'dockerfile-mismatch')
+  for (const retained of [['dockerfile'], ['ignore']]) {
+    stopped(run(chain(), { dockerfilePath: 'Dockerfile', retained }), 'unknown', 'context', 'retained-input')
+  }
+  assert.equal(run(chain(), { dockerfilePath: './Dockerfile' }).status, 'pass')
+})
+
+test('unknown or inline Dockerfile selectors never produce a fix or use a local fallback', () => {
+  for (const spec of ['file: ' + dynamic, 'file: https://example.org/Dockerfile', 'file: "-"',
+    'file: ../outside', 'file: /Dockerfile', 'file: docker/', 'file: dir/../Dockerfile',
+    'file: docker\\prod', 'file: "*.Dockerfile"', 'dockerfile-inline: FROM scratch']) {
+    const yaml = chain().replace('context: .', 'context: .\n          ' + spec)
+    stopped(run(yaml), 'unknown', 'context', 'dockerfile-selector')
+  }
+})
+
+test('a default Dockerfile belongs to the context but an explicit path starts at the workspace', () => {
+  const yaml = chain({ context: './dist' })
+  const dockerfile = 'FROM scratch\nCOPY app.js /app.js'
+  const opts = { dockerfile, dockerfilePath: 'Dockerfile' }
+  stopped(run(yaml, opts), 'unknown', 'context', 'dockerfile-mismatch')
+  assert.equal(run(yaml, { ...opts, dockerfilePath: 'dist/Dockerfile' }).status, 'pass')
+  const declared = yaml.replace('context: ./dist', 'context: ./dist\n          file: Dockerfile')
+  assert.equal(run(declared, opts).status, 'pass')
+  stopped(run(declared, { ...opts, dockerfilePath: 'dist/Dockerfile' }), 'unknown', 'context', 'dockerfile-mismatch')
+})
+
+test('an ambiguous build selector cannot borrow a matching Dockerfile from another job', () => {
+  const yaml = chain() + '\n  other:\n    runs-on: ubuntu-latest\n    steps:\n' + build +
+    '\n        with: {context: ., file: prod.Dockerfile}'
+  stopped(run(yaml, { dockerfilePath: 'Dockerfile' }), 'unknown', 'upload', 'select-build')
+  assert.equal(run(yaml, { dockerfilePath: 'Dockerfile', job: 'image' }).status, 'pass')
+  stopped(run(yaml, { dockerfilePath: 'Dockerfile', job: 'other' }), 'unknown', 'context', 'dockerfile-mismatch')
+})
+
+test('source labels cannot impersonate implicit files or other Dockerfile-specific rules', () => {
+  stopped(run(chain(), { sources: { dockerfile: 'B.Dockerfile' } }), 'unknown', 'context', 'dockerfile-mismatch')
+  const yaml = chain().replace('context: .', 'context: .\n          file: B.Dockerfile')
+  const selected = { dockerfilePath: 'B.Dockerfile', ignoreName: 'A.Dockerfile.dockerignore' }
+  stopped(run(yaml, selected), 'unknown', 'context', 'ignore-mismatch')
+  for (const ignoreName of ['.dockerignore', 'B.Dockerfile.dockerignore']) {
+    assert.equal(run(yaml, { ...selected, ignoreName }).status, 'pass')
   }
 })

@@ -40,6 +40,7 @@ test('help and version work without a project', t => {
 test('plain output shows the loss and proposed edit with source locations', () => {
   const { stdout } = run(fromFile, 1)
   assert.match(stdout, /^BLOCKED +dist\/app\.js/)
+  assert.match(stdout.split('\n')[1], /workflow=release\.yml +dockerfile=Dockerfile +ignore=\(none\)/)
   assert.match(stdout, /release\.yml:\d+/)
   assert.match(stdout, /\+ +context: \./)
   const replay = run([...fromFile, '--replay'], 0)
@@ -53,6 +54,9 @@ test('JSON replay traces the proposed workflow without changing the original', (
   const trace = JSON.parse(stdout)
   assert.equal(trace.status, 'blocked')
   assert.equal(trace.file, 'dist/app.js')
+  assert.equal(trace.inputs.workflow, 'release.yml')
+  assert.equal(trace.inputs.dockerfile, 'Dockerfile')
+  assert.equal(trace.inputs.ignore, null)
   const { before, after } = JSON.parse(run([...fromFile, '--json', '--replay'], 0).stdout)
   assert.deepEqual(before, trace)
   assert.equal(after.status, 'pass')
@@ -90,15 +94,73 @@ test('Dockerfile-specific ignore replaces the root rules, even if empty', t => {
   const cwd = fixture(t)
   mkdirSync(join(cwd, 'build'))
   const path = join('build', 'release.Dockerfile')
+  const input = local.replace('push: false', 'file: build/release.Dockerfile')
   writeFileSync(join(cwd, path), 'FROM scratch\nCOPY dist/app.js /app.js\n')
   writeFileSync(join(cwd, '.dockerignore'), '# release\ndist\n')
   const args = [...stdin, '--dockerfile', path]
-  assert.match(run(args, 1, local, cwd).stdout, /\.dockerignore:2/)
+  assert.match(run(args, 1, input, cwd).stdout, /\.dockerignore:2/)
   writeFileSync(join(cwd, path + '.dockerignore'), '')
-  assert.match(run(args, 0, local, cwd).stdout, /^PASS /)
-  const explicit = run([...args, '--ignore', '.dockerignore'], 1, local, cwd)
+  const { stdout } = run(args, 0, input, cwd)
+  assert.match(stdout, /^PASS /)
+  assert.ok(stdout.split('\n')[1].includes(`workflow=stdin  dockerfile=${path}  ignore=${path}.dockerignore`))
+  const { inputs } = JSON.parse(run([...args, '--json'], 0, input, cwd).stdout)
+  assert.equal(inputs.workflow, 'stdin')
+  assert.equal(inputs.dockerfile, path)
+  assert.equal(inputs.ignore, path + '.dockerignore')
+  assert.equal(inputs.dockerfilePath, 'build/release.Dockerfile')
+  const explicit = run([...args, '--ignore', '.dockerignore'], 1, input, cwd)
   assert.match(explicit.stdout, /\.dockerignore:2/)
-  assert.match(run([...args, '--ignore', 'missing'], 2, local, cwd).stderr, /missing/)
+  assert.match(run([...args, '--ignore', 'missing'], 2, input, cwd).stderr, /missing/)
+})
+
+test('workflow file paths are checked without opening the named files', t => {
+  const cwd = fixture(t)
+  writeFileSync(join(cwd, 'Dockerfile'), 'FROM scratch\nCOPY dist/app.js /app.js\n')
+  mkdirSync(join(cwd, 'another'))
+  for (const suffix of ['', '.dockerignore']) {
+    writeFileSync(join(cwd, 'another', 'Dockerfile' + suffix), Buffer.from([0xff]))
+  }
+  const input = local.replace('push: false', 'file: another/Dockerfile')
+  const { before, after } = JSON.parse(run([...stdin, '--json', '--replay'], 2, input, cwd).stdout)
+  assert.equal(before.status, 'unknown')
+  assert.equal(before.inputs.dockerfile, 'Dockerfile')
+  assert.equal(before.inputs.expectedDockerfile, 'another/Dockerfile')
+  assert.equal(after, null)
+  const alternate = join('another', 'release.Dockerfile')
+  writeFileSync(join(cwd, alternate), 'FROM scratch\nCOPY dist/app.js /app.js\n')
+  const custom = run([...stdin, '--dockerfile', alternate, '--json'], 2, local, cwd)
+  assert.equal(JSON.parse(custom.stdout).status, 'unknown')
+})
+
+test('nested contexts distinguish the workspace Dockerfile from the context default', t => {
+  const workspace = fixture(t)
+  const cwd = join(workspace, 'app')
+  mkdirSync(cwd)
+  for (const dir of [workspace, cwd]) {
+    writeFileSync(join(dir, 'Dockerfile'), 'FROM scratch\nCOPY dist/app.js /app.js\n')
+  }
+  writeFileSync(join(workspace, '.dockerignore'), 'dist\n')
+  const input = 'jobs:\n  image:\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n          context: ./app\n'
+  const args = ['app/dist/app.js', '--workflow', '-', '--json']
+  assert.equal(JSON.parse(run(args, 0, input, cwd).stdout).status, 'pass')
+  assert.equal(JSON.parse(run(args, 0, input + '          file: ./app/Dockerfile', cwd).stdout).status, 'pass')
+  const external = input + '          file: Dockerfile'
+  assert.equal(JSON.parse(run(args, 2, external, cwd).stdout).status, 'unknown')
+  const path = join('..', 'Dockerfile')
+  const selected = [...args, '--dockerfile', path]
+  const { inputs } = JSON.parse(run(selected, 0, external, cwd).stdout)
+  assert.equal(inputs.dockerfile, path)
+  assert.equal(inputs.ignore, null)
+  writeFileSync(join(cwd, '.dockerignore'), 'dist\n')
+  assert.equal(JSON.parse(run(selected, 1, external, cwd).stdout).inputs.ignore, '.dockerignore')
+})
+
+test('runtime Dockerfile selectors and stdin Dockerfiles remain unresolved', () => {
+  for (const file of ['${{ matrix.dockerfile }}', '-', '../Dockerfile', 'https://example.com/Dockerfile']) {
+    const input = local.replace('push: false', 'file: ' + JSON.stringify(file))
+    const { stdout } = run([...stdin, '--json'], 2, input)
+    assert.equal(JSON.parse(stdout).status, 'unknown')
+  }
 })
 
 test('implicit inputs must be regular files', t => {

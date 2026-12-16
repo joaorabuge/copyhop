@@ -1,5 +1,6 @@
 import { readWorkflow, applyFix } from './workflow.js'
 import { mapUpload, mapDownload } from './artifact.js'
+import { matchDockerfile } from './inputs.js'
 import { checkCopy, checkIgnore } from './docker.js'
 
 export { applyFix }
@@ -22,6 +23,17 @@ const inside = (file, root) => !root || file === root || file.startsWith(root + 
 // next to a pin are human annotations and never enter this decision.
 const knownCheckout = step => /^v[2-6](?:\.\d+){0,2}$/.test(step.version)
 
+// A literal download name takes precedence over pattern. Never echo selector
+// values, since they can include repository details or credentials.
+function unresolvedSelector(inputs, requested) {
+  if (inputs.repository) return ['repository', 'Copyhop cannot verify the source repository for this download.']
+  if (inputs['run-id']) return ['run-id', 'Copyhop cannot inspect artifacts from a specified workflow run.']
+  if (inputs['artifact-ids']) return ['artifact-ids', 'Copyhop cannot map artifact IDs to uploads offline.']
+  if (dynamic(requested) || dynamic(inputs.name)) return ['name', 'The artifact name is resolved at runtime.']
+  if (!inputs.name && inputs.pattern) return ['pattern', 'Copyhop cannot resolve which artifacts match the download pattern.']
+  if (inputs['github-token']) return ['github-token', 'The source of this authenticated download cannot be verified offline.']
+}
+
 function directory(value) {
   if (typeof value !== 'string' || value.length > 1024 || /^[~/]/.test(value) ||
       /[\\:$*?\x00-\x1f]/.test(value) || value.split('/').includes('..')) return null
@@ -30,7 +42,14 @@ function directory(value) {
 
 // Trace one specific file version. A tracked file with the same name is a
 // different version. The runner is assumed to reach each named step.
-export function trace({ file, workflow, dockerfile, ignore = '', job, artifact }) {
+export function trace(selection) {
+  let { file } = selection
+  const { workflow, dockerfile, ignore = '', job, artifact, sources = {} } = selection
+  const inputs = {
+    workflow: sources.workflow ?? null, dockerfile: sources.dockerfile ?? null, ignore: sources.ignore ?? null,
+    expectedDockerfile: null, dockerfilePath: null, retained: selection.retained ?? [],
+    job: job ?? null, artifact: artifact ?? null
+  }
   for (const [name, text] of Object.entries({ workflow, dockerfile, ignore })) {
     if (typeof text !== 'string' || text.length > 262144) throw new Error('Expected ' + name + ' text up to 256 Ki characters.')
   }
@@ -49,7 +68,7 @@ export function trace({ file, workflow, dockerfile, ignore = '', job, artifact }
     for (const key of Object.keys(stages)) {
       if (!steps.some(s => s.id === key)) note(key, skip('Trace stopped at an earlier step.'))
     }
-    const report = { version: 1, file, status: stop?.status ?? 'pass', steps }
+    const report = { version: 1, file, status: stop?.status ?? 'pass', steps, inputs }
     if (fix) report.fix = fix
     return report
   }
@@ -62,6 +81,7 @@ export function trace({ file, workflow, dockerfile, ignore = '', job, artifact }
     'Select one build job or provide a workflow with a single build step.'))
   }
   const build = builds[0]
+  inputs.job = build.job
   if (build.disabled) return finish('upload', problem('disabled', 'The selected build is disabled by a literal condition.'), at(build))
   const dependencies = checkDependencies(build.job)
   if (dependencies.disabledLine) return finish('upload', problem('disabled',
@@ -90,21 +110,24 @@ export function trace({ file, workflow, dockerfile, ignore = '', job, artifact }
     note('upload', skip('Local file in the build job.'))
     note('download', skip('No download before this build.'))
   } else {
-    const matches = downloads.filter(d => !artifact || !d.inputs.name || d.inputs.name === artifact)
+    const matches = downloads.filter(d => !artifact || !d.inputs.name || dynamic(d.inputs.name) || d.inputs.name === artifact)
     if (matches.length !== 1) return finish('upload', problem('select-download',
       'Cannot identify one download before the build.', 'Specify the artifact name or isolate a single download.'), at(build))
     download = matches[0]
     const requested = artifact || download.inputs.name
-    if (dynamic(requested) || download.inputs.repository || download.inputs['run-id'] ||
-        download.inputs['artifact-ids'] || (!download.inputs.name && download.inputs.pattern)) {
-      return finish('upload', problem('unresolved-download', 'This download depends on a runtime selector or another run.',
-        'Trace a named artifact from this workflow.'), at(download))
+    const unresolved = unresolvedSelector(download.inputs, requested)
+    if (unresolved) {
+      const [field, detail] = unresolved
+      note('upload', skip('The download does not identify a source upload to trace.'))
+      return finish('download', problem('unresolved-download', detail,
+        'Check the selected artifacts in the run. For a local trace, use a literal artifact name from this workflow.'), at(download, field))
     }
     let candidates = uploads.filter(u => !requested || nameOf(u) === requested || dynamic(nameOf(u)))
     if (!candidates.length && !artifact && uploads.length === 1) candidates = uploads
     if (candidates.length !== 1) return finish('upload', problem('select-upload',
       'Cannot identify one producer for this download.', 'Check the artifact name and the number of producers.'), at(download))
     const upload = candidates[0]
+    if (!dynamic(requested ?? nameOf(upload))) inputs.artifact = requested ?? nameOf(upload)
     if (upload.disabled || download.disabled) {
       return finish('upload', problem('disabled', 'A transfer step is disabled by a literal condition.'),
         at(upload.disabled ? upload : download))
@@ -149,8 +172,15 @@ export function trace({ file, workflow, dockerfile, ignore = '', job, artifact }
     return finish('context', problem('build-version', 'The build action version is unresolved.',
       'Keep any commit pin intact. Verify which build context this revision uses.'), at(build))
   }
-  if (context === '{{defaultContext}}' || context.startsWith('{{defaultContext}}:') ||
-      /^(?:https?|git|ssh):\/\//.test(context)) {
+  const remote = context === '{{defaultContext}}' || context.startsWith('{{defaultContext}}:') ||
+    /^(?:https?|git|ssh):\/\//.test(context)
+  const root = remote ? '' : context === '-' || context.includes('{{') ? null : directory(context)
+  if (root === null) return finish('context', problem('unresolved-context',
+    'The build context cannot be resolved locally.', 'Provide a literal relative workspace directory.'), at(build, 'context'))
+  const { code, detail, hint, key, ...paths } = matchDockerfile(build.inputs, root, selection)
+  Object.assign(inputs, paths)
+  if (code) return finish('context', problem(code, detail, hint), at(build, key))
+  if (remote) {
     // Both an explicit "." and an unresolved checkout path can affect the root.
     const unresolvedCheckout = checkouts.some(c => !knownCheckout(c) && !directory(c.inputs.path ?? ''))
     const workspaceCheckout = checkouts.some(c => !c.inputs.path && !c.conditional)
@@ -160,12 +190,9 @@ export function trace({ file, workflow, dockerfile, ignore = '', job, artifact }
       ? 'Keep any commit pin intact. Verify where this checkout places the repository and review .dockerignore before using the workspace.'
       : 'Check out the repository before generating files. Review .dockerignore for sensitive files before using context: .'
     return finish('context', problem('git-context',
-      'The ' + (download ? 'downloaded' : 'generated') + ' file lives in the workspace. Docker reads a remote context and cannot see this local version.',
+      'The remote context omits the generated workspace version. The build may still pass if COPY finds an older file at the same path.',
       hint, 'blocked'), at(build, 'context'), fix)
   }
-  const root = context === '-' || context.includes('{{') ? null : directory(context)
-  if (root === null) return finish('context', problem('unresolved-context',
-    'The build context cannot be resolved locally.', 'Provide a literal relative workspace directory.'), at(build, 'context'))
   if (!inside(restored, root) || restored === root) return finish('context', problem('outside-context',
     'The file is outside the selected build directory.', 'Restore it under the context root or review the build context.',
     'blocked'), at(build, 'context'))
@@ -175,6 +202,7 @@ export function trace({ file, workflow, dockerfile, ignore = '', job, artifact }
   if (inclusion.status !== 'pass') return finish('ignore', inclusion, { source: 'ignore' })
   note('ignore', { ...inclusion, path }, { source: 'ignore' })
   const copy = checkCopy(path, dockerfile)
+  if (copy.status === 'pass') copy.detail += ' Docker can skip this stage, and the final image may omit the file.'
   let fix
   if (copy.expected && download?.inputs.name) {
     const target = [root, copy.expected].filter(Boolean).join('/')
