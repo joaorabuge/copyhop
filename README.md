@@ -13,11 +13,11 @@ to see the source line. Replay a proposed fix before spending another CI run.
 
 ## Try a failure in 30 seconds
 
-Have the standalone **copyhop.html** file? Open it in your browser and choose
-**Replay fix**. Try **Two blockers** next. The first change reveals a second,
-independent path mismatch. No server, login or network connection is required.
+[Download the standalone HTML](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1-rc.4/copyhop-0.1.1-rc.4.html) ([SHA-256 checksum](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1-rc.4/copyhop-0.1.1-rc.4.html.sha256)). Open it in your browser and choose **Replay fix**. Try **Two blockers** next: the first change reveals a second, independent path mismatch. No installation, account, or network connection is required once downloaded.
 
-From a source checkout, use Node.js 20 or newer.
+[Try one pilot case and leave written feedback](https://github.com/joaorabuge/copyhop/issues/1). A GitHub account is needed only to comment.
+
+**Optional: build from source.** From a source checkout, use Node.js 20 or newer.
 
 ```sh
 npm ci
