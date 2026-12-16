@@ -78,7 +78,9 @@
     <li><strong>Replay fix</strong> changes the editor in memory and runs the trace again. Review the diff, context contents and ignore rules before saving. Undo restores the previous workflow.</li>
   </ol>
   <h3>What a pass means</h3>
-  <p>One direct COPY selects this file in at least one stage, assuming the file exists and the steps run. Copyhop does not run shell commands, check file contents, prove the final image or predict the result of a CI run. Use Linux paths, literal action versions and the effective .dockerignore. A Dockerfile-specific ignore file takes precedence.</p>
+  <p>One direct COPY selects this file in at least one stage, assuming the file exists and the steps run. Copyhop does not run shell commands, check file contents, prove the final image or predict the result of a CI run. Use Linux paths and the effective .dockerignore. A Dockerfile-specific ignore file takes precedence.</p>
+  <h3>What unresolved means</h3>
+  <p>Copyhop has insufficient information to predict the next step. It never fetches a commit to infer an action version. Keep SHA pins intact and review the referenced code when its behavior matters.</p>
   <h3>Privacy</h3>
   <p>Copyhop does not upload files. Reloading clears edits. Save workflow downloads a copy of the full workflow, including any secrets. Copy report includes file names, paths and line numbers. Check these before sharing.</p>
   <details><summary>Licenses</summary><pre><!-- notices --></pre></details>

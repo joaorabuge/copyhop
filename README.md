@@ -2,36 +2,50 @@
 
 **The download succeeded. Why does Docker say the file is missing?**
 
-Give Copyhop one generated path, a GitHub Actions workflow and a Dockerfile.
-It follows that file from the runner into the artifact, back out into a different
-job, through the build context and up to `COPY`. Click the first broken step
-to see the source line. Replay a proposed fix before spending another CI run.
+Trace one generated file through GitHub Actions and Docker `COPY`.
+See where its path first goes wrong and try a suggested fix in memory.
 
-![Copyhop finds the Git context at line 22 while tracing dist/app.js](docs/trace.png)
+**[Download the offline HTML · 0.1.1-rc.2](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1-rc.2/copyhop-0.1.1-rc.2.html)** · [SHA-256 file](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1-rc.2/copyhop-0.1.1-rc.2.html.sha256)
+
+This preview is one self-contained file. No installation, npm, GitHub account
+or server is required. Save the HTML, verify it below, then open it in your
+browser. You can disconnect before opening it. Your workflows stay on your device.
+
+**SHA-256 for `copyhop-0.1.1-rc.2.html`**
+
+```text
+1026e149a16339fa5987cbd52f8a3a2726b58f89d8707c7dc6a84214ea860ebe
+```
+
+<details>
+<summary>How to verify the file</summary>
+
+Save both files in the same folder and run this from that folder on Linux.
+
+```sh
+sha256sum --check copyhop-0.1.1-rc.2.html.sha256
+```
+
+On macOS, use `shasum -a 256 copyhop-0.1.1-rc.2.html`. In PowerShell, use
+`Get-FileHash -Algorithm SHA256 copyhop-0.1.1-rc.2.html`. Compare all 64
+characters with the digest above, ignoring letter case. Stop if it differs.
+If your browser blocks local files, follow your device policy.
+
+</details>
 
 ## Your first trace in 60 seconds
 
-**Have the standalone HTML?** Open it in a browser. The **Git context**
-example stops at line 22. Select **Replay fix** and look for **Passed**.
-Next choose **Two blockers**. Replay once to reveal a second missing path,
-then replay again. **Undo** takes you back one edit. Everything runs in
-the tab without a server or login.
+Open the file. The **Git context** example highlights the first blocked
+step and its line in the workflow. Select **Replay fix** to try a change,
+then **Undo**. The original file stays untouched.
 
-**Starting from source?** Use Git, Node.js 20+ and npm. The first install
-downloads packages from npm and needs development dependencies for the UI.
-No global npm packages, Docker daemon or GitHub credentials are required.
+Choose **Late checkout** to see a different failure with a local context.
+Try **Pinned action** to see how Copyhop reports uncertainty when it cannot
+infer behavior from a commit. Keep SHA pins intact.
 
-```sh
-git clone https://github.com/joaorabuge/copyhop.git
-cd copyhop
-npm ci --include=dev
-npm run demo
-npm run build
-```
+![Copyhop finds the Git context at line 22 while tracing dist/app.js](docs/trace.png)
 
-Look for **BLOCKED** followed by **PASS** in the terminal. Open
-`dist/copyhop.html` for the interactive version. The CLI and standalone
-page work offline after setup. Initial download time varies.
+## Why the first example fails
 
 The [sample workflow](examples/git-context/release.yml) builds `dist/app.js`
 and uploads the directory `dist/`. The archive contains `app.js`. The next job
@@ -67,6 +81,24 @@ and roles. Enter the file's path **before upload** and click **Trace file**.
 Without an artifact transfer, use its location immediately before the build.
 Opening files or pasting over an entire example removes other sample inputs.
 A partial edit keeps the rest of the example. Save a copy before closing the tab.
+
+## Build from source or use the CLI
+
+Use Git, Node.js 20+ and npm. The first install
+downloads packages from npm and needs development dependencies for the UI.
+No global npm packages, Docker daemon or GitHub credentials are required.
+
+```sh
+git clone https://github.com/joaorabuge/copyhop.git
+cd copyhop
+npm ci --include=dev
+npm run demo
+npm run build
+```
+
+Look for **BLOCKED** followed by **PASS** in the terminal. Open
+`dist/copyhop.html` for the interactive version. The CLI and standalone
+page work offline after setup. Initial download time varies.
 
 In a source checkout, try this command after installation.
 
@@ -128,7 +160,7 @@ It assumes a regular file exists at the starting path and the selected steps run
 A **pass** means at least one direct `COPY` selects that version of the file.
 Later stages, shell commands and the final image are outside this model.
 Complex selectors and expressions can produce an unresolved result.
-Linux is the tested CLI host. Native macOS and Windows checks are pending.
+Linux is the tested host. Native macOS and Windows checks are pending.
 A Windows or macOS workflow runner is outside the path model on every host.
 
 - [Supported syntax, assumptions and upstream references](docs/semantics.md)

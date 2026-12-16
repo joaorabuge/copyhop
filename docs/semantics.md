@@ -59,8 +59,12 @@ generated version as a blocked route even if that build succeeds.
 - Reusable workflows and custom actions are opaque. An unrelated download
   can make a local trace ambiguous. Isolate the relevant route in a small fixture.
   Remote runs, matrix transfers, non-archive modes, pattern downloads,
-  SHA action references and dynamic paths may be unresolved. Keep real action
-  pins intact. For a local experiment substitute the verified release in a copy.
+  SHA action references and dynamic paths may be unresolved. Keep pins intact.
+  Copyhop makes no network lookup and ignores version comments beside a pin.
+  It models checkout cleanup for v2 through v6. An unrecognized checkout
+  after a download that could affect its path leaves that step unresolved.
+  An earlier unknown checkout cannot justify switching the build context.
+  A direct COPY can still be resolved if it is independent of that action.
 - Complex glob classes, escapes, quoted shell paths, heredocs and combinations
   such as `--parents` with path pivots may be unresolved. A build context of
   `-` requires external input. Ignore-file BOMs use Docker's first-line handling.

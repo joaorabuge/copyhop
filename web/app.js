@@ -30,6 +30,8 @@ const examples = {
   'Wrong directory': { workflow: dropPath(local) },
   'Two blockers': { workflow: dropPath(EXAMPLE_YAML) },
   'Late checkout': { workflow: local.replace(checkout, '').replace('      - uses: docker/', checkout + '      - uses: docker/') },
+  'Pinned action': { workflow: EXAMPLE_YAML.replace('docker/build-push-action@v6',
+    'docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83') },
   'Ignored file': { workflow: local, ignore: '# Local build outputs\ndist/\n' },
   'Hidden file': { workflow: local.replace('dist/app.js', 'dist/.manifest'), file: 'dist/.manifest',
     dockerfile: 'FROM scratch\nCOPY dist/.manifest /manifest\n' },
@@ -41,6 +43,9 @@ const roles = { workflow: 'Workflow', dockerfile: 'Dockerfile', ignore: 'Ignore 
 const titles = {
   'git-context': 'Docker reads the Git snapshot',
   'checkout-after-download': 'Checkout can clear the download',
+  'checkout-version': 'Check the checkout revision',
+  'build-version': 'Check the build action revision',
+  'unsupported-version': 'Check the artifact action revision',
   'not-copied': 'COPY misses the file',
   'outside-context': 'Outside the build directory',
   'ignored': 'An ignore rule excludes the file',
@@ -142,7 +147,13 @@ function refreshEditor() {
 function undoButton(cls = '') {
   return button('Undo', () => {
     revision++
-    data.workflow = history.pop()
+    const previous = history.pop()
+    data.workflow = previous.workflow
+    // Undoing a sample replay must not flag an untouched demo as user data.
+    if (!supplied.size && previous.example !== 'custom') {
+      custom = false
+      picker.value = previous.example
+    }
     analyze()
   }, cls, Undo2)
 }
@@ -224,7 +235,7 @@ function inspect(step) {
   if (note) target.append(element('p', 'hint', note))
   const actions = element('div', 'actions')
   if (replayable) actions.append(button('Replay fix', () => {
-    history.push(data.workflow)
+    history.push({ workflow: data.workflow, example: picker.value })
     data.workflow = applyFix(data.workflow, fix)
     markCustom()
     analyze()

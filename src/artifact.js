@@ -140,7 +140,7 @@ function commonPrefix(a, b) {
 export function mapUpload(file, inputs, version) {
   const releaseInfo = release(version, 7)
   if (!releaseInfo) return unknown('unsupported-version', 'The upload version is unknown.',
-    'Check the pinned release against upload-artifact v4 through v7.')
+    'Keep any commit pin intact. Verify the archive root and hidden file rules at this revision.')
   const parts = segments(file)
   if (!parts?.length || file.endsWith('/') || !validInputs(inputs)) {
     return unknown('unsupported-input', 'The source path or upload inputs cannot be traced.',
@@ -195,7 +195,7 @@ export function mapUpload(file, inputs, version) {
 export function mapDownload(entry, artifactName, inputs, version, matchCount) {
   const releaseInfo = release(version, 8)
   if (!releaseInfo) return unknown('unsupported-version', 'The download version is unknown.',
-    'Check the pinned release against download-artifact v4 through v8.')
+    'Keep any commit pin intact. Verify when this revision adds an artifact-name directory.')
   const parts = segments(entry)
   if (!parts?.length || entry.endsWith('/') || !validInputs(inputs)) {
     return unknown('unsupported-input', 'The archive entry or download inputs cannot be traced.',

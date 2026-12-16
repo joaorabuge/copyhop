@@ -18,6 +18,9 @@ const ok = (code, path, detail) => ({ status: 'pass', code, path, detail })
 const nameOf = upload => upload.inputs.name ?? 'artifact'
 const dynamic = name => name?.includes('${{')
 const inside = (file, root) => !root || file === root || file.startsWith(root + '/')
+// A SHA or branch does not establish checkout behavior. Version comments
+// next to a pin are human annotations and never enter this decision.
+const knownCheckout = step => /^v[2-6](?:\.\d+){0,2}$/.test(step.version)
 
 function directory(value) {
   if (typeof value !== 'string' || value.length > 1024 || /^[~/]/.test(value) ||
@@ -110,7 +113,9 @@ export function trace({ file, workflow, dockerfile, ignore = '', job, artifact }
       'A matrix may produce multiple versions of this path.', 'Isolate one resolved matrix job.'), at(upload))
     if (upload.runnerLine) return unsupportedRunner(upload)
     const packed = mapUpload(file, upload.inputs, upload.version)
-    if (packed.status !== 'pass') return finish('upload', packed, at(upload, 'path'))
+    if (packed.status !== 'pass') {
+      return finish('upload', packed, at(upload, packed.code === 'unsupported-version' ? null : 'path'))
+    }
     entry = packed.path
     note('upload', packed, at(upload, 'path'))
     if (upload.job === build.job ? upload.index >= download.index : !depends(build.job, upload.job)) {
@@ -119,12 +124,17 @@ export function trace({ file, workflow, dockerfile, ignore = '', job, artifact }
     }
     // A single declared upload is not proof of the run's actual artifact count.
     const unpacked = mapDownload(entry, nameOf(upload), download.inputs, download.version, null)
-    if (unpacked.status !== 'pass') return finish('download', unpacked, at(download, 'name'))
+    if (unpacked.status !== 'pass') {
+      return finish('download', unpacked, at(download, unpacked.code === 'unsupported-version' ? null : 'name'))
+    }
     restored = unpacked.path
     note('download', unpacked, at(download, 'path'))
     for (const checkout of checkouts.filter(c => c.index > download.index)) {
       const root = directory(checkout.inputs.path ?? '')
       if (root === null || inside(restored, root)) {
+        if (!knownCheckout(checkout)) return finish('context', problem('checkout-version',
+          'This checkout follows the download. Its cleanup behavior is unresolved.',
+          'Keep any commit pin intact. Check whether this revision cleans or replaces the download directory.'), at(checkout))
         const certain = root !== null && !checkout.conditional && (checkout.inputs.clean ?? 'true').toLowerCase() === 'true'
         return finish('context', problem('checkout-after-download',
           'A later checkout can clean or replace the directory containing the download.',
@@ -137,16 +147,21 @@ export function trace({ file, workflow, dockerfile, ignore = '', job, artifact }
   const context = build.inputs.context || '{{defaultContext}}'
   if (!/^v[2-7](?:\.\d+){0,2}$/.test(build.version)) {
     return finish('context', problem('build-version', 'The build action version is unresolved.',
-      'Check the context behavior at the pinned revision.'), at(build))
+      'Keep any commit pin intact. Verify which build context this revision uses.'), at(build))
   }
   if (context === '{{defaultContext}}' || context.startsWith('{{defaultContext}}:') ||
       /^(?:https?|git|ssh):\/\//.test(context)) {
-    const fix = context === '{{defaultContext}}' && checkouts.some(c => !c.inputs.path && !c.conditional)
+    // Both an explicit "." and an unresolved checkout path can affect the root.
+    const unresolvedCheckout = checkouts.some(c => !knownCheckout(c) && !directory(c.inputs.path ?? ''))
+    const workspaceCheckout = checkouts.some(c => !c.inputs.path && !c.conditional)
+    const fix = context === '{{defaultContext}}' && !unresolvedCheckout && workspaceCheckout
       ? build.edit('context', '.', 'Use the checked-out workspace') : undefined
+    const hint = unresolvedCheckout
+      ? 'Keep any commit pin intact. Verify where this checkout places the repository and review .dockerignore before using the workspace.'
+      : 'Check out the repository before generating files. Review .dockerignore for sensitive files before using context: .'
     return finish('context', problem('git-context',
       'The ' + (download ? 'downloaded' : 'generated') + ' file lives in the workspace. Docker reads a remote context and cannot see this local version.',
-      'Check out the repository before generating files. Review .dockerignore for sensitive files before using context: .',
-      'blocked'), at(build, 'context'), fix)
+      hint, 'blocked'), at(build, 'context'), fix)
   }
   const root = context === '-' || context.includes('{{') ? null : directory(context)
   if (root === null) return finish('context', problem('unresolved-context',

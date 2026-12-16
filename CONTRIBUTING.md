@@ -42,12 +42,27 @@ the built HTML into offline browser contexts at two viewport sizes. It tests
 the example, two repairs, undo and file handling. Neither Python nor
 Playwright is required to build or use Copyhop.
 
+For a release, also test the actual download. With Python Playwright and its
+Firefox test engine available, run `python3 scripts/check-download.py PATH`
+where PATH is the versioned HTML beside its matching `.sha256` file. This
+checks the digest against the README, renames the HTML in an otherwise empty
+temporary folder and navigates to it directly in an offline context. It tests
+the first reported step, replay and undo, a late checkout and a pinned action.
+
 ## Prepare a local review build
+
+Before committing a candidate, update the version in the package and lockfile.
+Build the page and update both README download links, the verification
+commands and the digest from `sha256sum dist/copyhop.html`. Use a fixed
+release tag and matching asset names. The package step rejects stale links
+and checksums. The release assets for the browser are the versioned HTML
+and its companion `.html.sha256`. Keep the README on the previous public
+release until the new URLs have been verified without signing in.
 
 Use a fresh, clean Git checkout on Linux. Run `npm ci --include=dev`,
 `npm test`, `npm run demo` and `npm run package:local`. The last command
 builds the page, checks the packed documentation, licenses and script hash,
-and writes a source ZIP, standalone page, CLI tarball, build record and
+and writes a source ZIP, page, checksum file, CLI tarball, build record and
 SHA-256 manifest to `dist/copyhop-<version>/`. This step requires Git.
 It creates no tags and publishes nothing. The tarball needs its runtime
 dependency at install time.

@@ -9,6 +9,8 @@ const file = 'dist/app.js'
 const dockerfile = 'FROM scratch\nCOPY dist/app.js /app.js\n'
 const build = '      - uses: docker/build-push-action@v6'
 const checkout = '      - uses: actions/checkout@v4'
+const checkoutPin = '11bd71901bbe5b1630ceea73d27597364c9af683'
+const pinnedCheckout = checkout.replace('v4', checkoutPin + ' # v4')
 const dynamic = '${{ inputs.target }}'
 
 // Vary one step at a time without coupling the examples to line numbers.
@@ -225,6 +227,44 @@ test('a post-download checkout matters only if it may touch the restored path', 
   }
   const elsewhere = chain({ before: null, after: checkout + '\n        with: {path: dis}' })
   assert.equal(run(elsewhere).status, 'pass')
+})
+
+test('a checkout SHA after download cannot prove cleanup, even with a version comment', () => {
+  for (const context of ['.', null]) {
+    const yaml = chain({ before: null, after: pinnedCheckout, context })
+    const stop = stopped(run(yaml), 'unknown', 'context', 'checkout-version')
+    assert.ok(yaml.split('\n')[stop.line - 1].includes(checkoutPin))
+    assert.match(stop.hint, /keep .*pin/i)
+  }
+  const disabled = pinnedCheckout + '\n        if: false'
+  assert.equal(run(chain({ after: disabled })).status, 'pass')
+})
+
+test('unknown checkout revisions cannot justify changing Git context to local', () => {
+  for (const before of [pinnedCheckout, checkout + '\n' + pinnedCheckout + '\n        with: {path: .}']) {
+    const report = run(chain({ before, context: null }))
+    const stop = stopped(report, 'blocked', 'context', 'git-context')
+    assert.equal(report.fix, undefined)
+    assert.match(stop.hint, /keep .*pin/i)
+  }
+  // An earlier checkout does not determine the path of a subsequent download.
+  assert.equal(run(chain({ before: pinnedCheckout })).status, 'pass')
+})
+
+test('unknown pinned transfers and builds identify the uses line without suggesting a tag', () => {
+  for (const [action, sha, stage] of [
+    ['actions/upload-artifact@v4', 'ea165f8d65b6e75b540449e92b4886f43607fa02', 'upload'],
+    ['actions/download-artifact@v4', 'd3f86a106a0bac45b974a628896c90dbdf5c8093', 'download'],
+    ['docker/build-push-action@v6', '263435318d21b8e681c14492fe198d362a7d2c83', 'context']
+  ]) {
+    for (const context of ['.', null]) {
+      const yaml = chain({ context }).replace(action, action.split('@')[0] + '@' + sha)
+      const stop = stopped(run(yaml), 'unknown', stage)
+      assert.ok(yaml.split('\n')[stop.line - 1].includes(sha))
+      assert.match(stop.hint, /keep .*pin/i)
+      assert.doesNotMatch(stop.hint, /@v\d|(?:switch|replace|change|use) .*tag/i)
+    }
+  }
 })
 
 test('a lone declared upload does not prove the number of matches for unnamed downloads', () => {
