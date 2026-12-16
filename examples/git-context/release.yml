@@ -1,0 +1,24 @@
+name: Release
+on: push
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - run: mkdir -p dist && echo hello > dist/app.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: dist/
+          if-no-files-found: error
+  image:
+    needs: compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: dist/
+      - uses: docker/build-push-action@v6
+        with:
+          push: false

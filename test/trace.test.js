@@ -1,0 +1,290 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { trace, applyFix } from '../src/index.js'
+import { readWorkflow } from '../src/workflow.js'
+
+const example = name => readFileSync(new URL('../examples/git-context/' + name, import.meta.url), 'utf8')
+const file = 'dist/app.js'
+const dockerfile = 'FROM scratch\nCOPY dist/app.js /app.js\n'
+const build = '      - uses: docker/build-push-action@v6'
+const checkout = '      - uses: actions/checkout@v4'
+const dynamic = '${{ inputs.target }}'
+
+// Vary one step at a time without coupling the examples to line numbers.
+function chain({
+  upload = 'name: site\npath: dist/',
+  download = 'name: site\npath: dist/',
+  version = 'v4', context = '.', before = checkout, after, needs = 'compile'
+} = {}) {
+  const withInputs = text => '        with:\n          ' + text.replaceAll('\n', '\n          ')
+  return [
+    'jobs:',
+    '  compile:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - uses: actions/upload-artifact@v4',
+    withInputs(upload),
+    '  image:',
+    needs && '    needs: ' + needs,
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    before,
+    download && '      - uses: actions/download-artifact@' + version,
+    download && withInputs(download),
+    after,
+    build,
+    context && withInputs('context: ' + context)
+  ].filter(Boolean).join('\n')
+}
+
+function run(workflow, options) {
+  return trace({ file, workflow, dockerfile, ...options })
+}
+
+const stage = (report, id) => report.steps.find(step => step.id === id)
+
+function stopped(report, status, id, code) {
+  assert.equal(report.status, status)
+  assert.deepEqual(report.steps.map(s => s.id), ['workspace', 'upload', 'download', 'context', 'ignore', 'copy'])
+  const stop = stage(report, id)
+  assert.equal(stop.status, status)
+  if (code) assert.equal(stop.code, code)
+  assert.ok(report.steps.slice(report.steps.indexOf(stop) + 1).every(s => s.status === 'skipped'))
+  if (status === 'unknown') assert.equal(report.fix, undefined)
+  return stop
+}
+
+function repair(workflow, report) {
+  assert.ok(report.fix)
+  const next = applyFix(workflow, report.fix)
+  assert.notEqual(next, workflow)
+  // Reparse the actual edited text, independent of any paths in the report.
+  assert.doesNotThrow(() => readWorkflow(next))
+  return next
+}
+
+test('published example traces both paths, fixes Git context and replays to COPY', () => {
+  const workflow = example('release.yml')
+  const options = { dockerfile: example('Dockerfile') }
+  const first = run(workflow, options)
+  const stop = stopped(first, 'blocked', 'context', 'git-context')
+  assert.equal(stop.source, 'workflow')
+  assert.match(workflow.split('\n')[stop.line - 1], /docker\/build-push-action/)
+  assert.equal(stage(first, 'upload').path, 'app.js')
+  assert.equal(stage(first, 'download').path, file)
+
+  const next = repair(workflow, first)
+  const { inputs } = readWorkflow(next).actions.find(step => step.action === 'docker/build-push-action')
+  assert.equal(inputs.context, '.')
+  assert.equal(inputs.push, 'false')
+  const replay = run(next, options)
+  assert.equal(replay.status, 'pass')
+  assert.equal(replay.fix, undefined)
+  assert.equal(stage(replay, 'copy').source, 'dockerfile')
+  assert.equal(stage(replay, 'copy').path, file)
+  assert.match(options.dockerfile.split('\n')[stage(replay, 'copy').line - 1], /COPY/)
+})
+
+test('two replays isolate Git context first and then the missing restore directory', () => {
+  const original = chain({ download: 'name: site', context: null }).replaceAll('\n', '\r\n')
+  const first = run(original)
+  stopped(first, 'blocked', 'context', 'git-context')
+  assert.equal(stage(first, 'download').path, 'app.js')
+
+  const local = repair(original, first)
+  const second = run(local)
+  stopped(second, 'blocked', 'copy', 'not-copied')
+  assert.equal(stage(second, 'context').path, 'app.js')
+
+  const fixed = repair(local, second)
+  const final = run(fixed)
+  assert.equal(final.status, 'pass')
+  assert.equal(stage(final, 'download').path, file)
+  assert.equal(stage(final, 'copy').path, file)
+  assert.equal(final.fix, undefined)
+  assert.doesNotMatch(fixed, /(?<!\r)\n/)
+  assert.equal(fixed.endsWith('\r\n'), original.endsWith('\r\n'))
+})
+
+test('a restore repair uses the context root and the whole ZIP entry, then evaluates ignore again', () => {
+  const workflow = chain({
+    upload: 'name: site\npath: dist/**',
+    download: 'name: site\npath: image/out\n# keep me',
+    context: 'image'
+  })
+  const options = {
+    file: 'dist/js/app.js', dockerfile: 'FROM scratch\nCOPY dist/js/app.js /app.js',
+    ignore: '# generated\ndist/**\n'
+  }
+  const first = run(workflow, options)
+  stopped(first, 'blocked', 'copy', 'not-copied')
+  assert.equal(stage(first, 'upload').path, 'js/app.js')
+  const fixed = repair(workflow, first)
+  assert.ok(fixed.includes('# keep me'))
+  const second = run(fixed, options)
+  assert.equal(stage(second, 'download').path, 'image/dist/js/app.js')
+  const ignore = stopped(second, 'blocked', 'ignore', 'ignored')
+  assert.equal(ignore.source, 'ignore')
+  assert.equal(ignore.line, 2)
+  assert.equal(run(fixed, { ...options, ignore: options.ignore + '!dist/js/app.js' }).status, 'pass')
+})
+
+test('manual-only YAML edits protect comments, flow mappings, block scalars and multiline quotes', () => {
+  const original = chain({ download: 'name: site\npath: other' })
+  for (const workflow of [
+    original.replace('path: other', 'path: other # preserve this note'),
+    original.replace('path: other', 'path: |-\n            other'),
+    original.replace('path: other', 'path: "other/\\\n            here"'),
+    original.replace('with:\n          name: site\n          path: other', 'with: {name: site, path: other}')
+  ]) {
+    const report = run(workflow)
+    stopped(report, 'blocked', 'copy', 'not-copied')
+    assert.equal(report.fix, undefined)
+  }
+  const uses = chain({ context: null }).replace('docker/build-push-action@v6', '"docker/build-\\\n          push-action@v6"')
+  const report = run(uses)
+  stopped(report, 'blocked', 'context', 'git-context')
+  assert.equal(report.fix, undefined)
+})
+
+test('a context repair needs an unconditional workspace checkout and a default Git context', () => {
+  for (const settings of [
+    { before: null }, { before: checkout + '\n        if: success()' },
+    { before: checkout + '\n        with: {path: sources}' },
+    { context: '"{{defaultContext}}:subdirectory"' }, { context: 'https://example.org/source.git' }
+  ]) {
+    const report = run(chain({ context: null, ...settings }))
+    stopped(report, 'blocked', 'context', 'git-context')
+    assert.equal(report.fix, undefined)
+  }
+})
+
+test('uses the transitive needs graph and refuses to assume cross-job or reverse step ordering', () => {
+  const workflow = chain({ needs: '[lint]' }).replace('  image:', [
+    '  lint:', '    needs: compile', '    runs-on: ubuntu-latest',
+    '    steps: [{run: echo lint}]', '  image:'
+  ].join('\n'))
+  const { depends } = readWorkflow(workflow)
+  assert.equal(depends('image', 'compile'), true)
+  assert.equal(depends('compile', 'image'), false)
+  assert.equal(run(workflow).status, 'pass')
+  stopped(run(chain({ needs: null })), 'unknown', 'download', 'ordering')
+  stopped(run(chain({ download: null })), 'unknown', 'upload', 'no-download')
+  const reverse = [
+    'jobs:', '  image:', '    steps:',
+    '      - uses: actions/download-artifact@v4', '        with: {name: site, path: dist}',
+    '      - uses: actions/upload-artifact@v4', '        with: {name: site, path: dist}',
+    build, '        with: {context: .}'
+  ].join('\n')
+  stopped(run(reverse), 'unknown', 'download', 'ordering')
+})
+
+test('local traces skip transfer stages and respect build job selection and path boundaries', () => {
+  const local = ['jobs:', '  linux:', '    steps:', build, '        with: {context: .}',
+    '  docs:', '    steps:', build, '        with: {context: dis}'].join('\n')
+  stopped(run(local), 'unknown', 'upload', 'select-build')
+  const selected = run(local, { job: 'linux', file: './dist//app.js' })
+  assert.equal(selected.status, 'pass')
+  assert.equal(selected.file, file)
+  assert.equal(stage(selected, 'upload').status, 'skipped')
+  assert.equal(stage(selected, 'download').status, 'skipped')
+  stopped(run(local, { job: 'docs' }), 'blocked', 'context', 'outside-context')
+})
+
+test('artifact selection disambiguates downloads but cannot choose between duplicate producers', () => {
+  const extra = ['      - uses: actions/download-artifact@v4', '        with: {name: docs, path: docs}'].join('\n')
+  const workflow = chain({ after: extra })
+  stopped(run(workflow), 'unknown', 'upload', 'select-download')
+  assert.equal(run(workflow, { artifact: 'site' }).status, 'pass')
+  const duplicate = workflow.replace('  image:', [
+    '      - uses: actions/upload-artifact@v4', '        with: {name: site, path: elsewhere}', '  image:'
+  ].join('\n'))
+  stopped(run(duplicate, { artifact: 'site' }), 'unknown', 'upload', 'select-upload')
+  stopped(run(chain({ download: 'name: typo' })), 'blocked', 'download', 'name-mismatch')
+})
+
+test('default artifact names and multiline selection preserve upload source locations', () => {
+  const workflow = chain({
+    upload: 'path: |\n  dist/**\n  !dist/*.js',
+    download: 'name: artifact\npath: dist/'
+  })
+  const stop = stopped(run(workflow), 'blocked', 'upload', 'excluded')
+  assert.equal(stop.source, 'workflow')
+  assert.match(workflow.split('\n')[stop.line - 1], /path: \|/)
+  assert.equal(run(workflow.replace('!dist/*.js', '!dist/*.map')).status, 'pass')
+})
+
+test('a post-download checkout matters only if it may touch the restored path', () => {
+  const report = run(chain({ before: null, after: checkout }))
+  stopped(report, 'blocked', 'context', 'checkout-after-download')
+  assert.equal(report.fix, undefined)
+  for (const setting of ['if: success()', 'with: {clean: false}', 'with:\n          clean: ' + dynamic]) {
+    const workflow = chain({ before: null, after: checkout + '\n        ' + setting })
+    stopped(run(workflow), 'unknown', 'context', 'checkout-after-download')
+  }
+  const elsewhere = chain({ before: null, after: checkout + '\n        with: {path: dis}' })
+  assert.equal(run(elsewhere).status, 'pass')
+})
+
+test('a lone declared upload does not prove the number of matches for unnamed downloads', () => {
+  const settings = { download: 'path: dist/', version: 'v5' }
+  stopped(run(chain(settings)), 'unknown', 'download', 'unknown-count')
+  assert.equal(run(chain({ ...settings, download: 'path: dist/\nmerge-multiple: true' })).status, 'pass')
+  const v4 = run(chain({ ...settings, version: 'v4' }), { dockerfile: 'COPY dist/site/app.js /app' })
+  assert.equal(v4.status, 'pass')
+  assert.equal(stage(v4, 'download').path, 'dist/site/app.js')
+})
+
+test('unresolved selectors, booleans, refs, matrix jobs and paths stop without speculative fixes', () => {
+  for (const [workflow, id] of [
+    [chain({ upload: 'path: dist\ninclude-hidden-files: ' + dynamic }), 'upload'],
+    [chain({ upload: 'path: ' + dynamic }), 'upload'],
+    [chain({ download: 'name: ' + dynamic }), 'upload'],
+    [chain({ download: 'pattern: site*' }), 'upload'],
+    [chain({ download: 'name: site\nrun-id: 123' }), 'upload'],
+    [chain({ download: 'name: site\npath: ' + dynamic }), 'download'],
+    [chain({ download: 'merge-multiple: ' + dynamic }), 'download'],
+    [chain({ context: dynamic }), 'context'],
+    [chain().replace('build-push-action@v6', 'build-push-action@main'), 'context'],
+    [chain().replace('build-push-action@v6', 'build-push-action@v6@other'), 'context'],
+    [chain().replace('  compile:', '  compile:\n    strategy: {matrix: {os: [linux, mac]}}'), 'upload']
+  ]) stopped(run(workflow), 'unknown', id)
+  stopped(run(chain(), { dockerfile: 'COPY $INPUT /app' }), 'unknown', 'copy')
+})
+
+test('reports, parse failures and validation errors do not echo unrelated input values', () => {
+  const marker = 'COPYHOP_PRIVATE_NOTE'
+  const original = 'env:\n  PRIVATE: ' + marker + '\n' + chain({ context: null })
+  const report = run(original, { dockerfile: '# ' + marker + '\n' + dockerfile })
+  assert.ok(!JSON.stringify(report).includes(marker))
+  assert.ok(repair(original, report).includes(marker))
+  const safeError = error => error instanceof Error && !error.message.includes(marker)
+  for (const workflow of [
+    'jobs: [' + marker,
+    'jobs: {bad.id: {steps: []}} # ' + marker,
+    'jobs: {image: {steps: ' + marker + '}}',
+    'jobs: {image: {needs: [[compile]], steps: []}} # ' + marker,
+    'jobs: {image: {steps: [{uses: actions/checkout@v4, with: ' + marker + '}]}}',
+    original.replace('name: site', 'name: site\n          NAME: ' + marker),
+    original.replace('name: site', 'name: [' + marker + ']'),
+    original.replace('name: site', 'name: &alias ' + marker),
+    original.replace('  image:', '  image: *missing' + marker)
+  ]) assert.throws(() => run(workflow), safeError)
+  for (const invalid of ['../' + marker, '/tmp/' + marker, marker + '/', marker + '/*']) {
+    assert.throws(() => run(original, { file: invalid }), safeError)
+  }
+  assert.throws(() => run(original, { ignore: marker + 'a'.repeat(262145) }), safeError)
+})
+
+test('unresolved upstream paths and disabled actions never certify a working transfer', () => {
+  stopped(run(chain({ upload: 'name: site\npath: ' + dynamic, download: null })), 'unknown', 'upload', 'no-download')
+  const disabled = chain().replace('download-artifact@v4', 'download-artifact@v4\n        if: false')
+  stopped(run(disabled), 'unknown', 'upload', 'disabled')
+  stopped(run(chain().replace(build, build + '\n        if: false')), 'unknown', 'upload', 'disabled')
+})
+
+test('literal numeric-looking names retain their spelling', () => {
+  const options = { upload: 'name: 001\npath: dist', download: 'name: 1\npath: dist' }
+  stopped(run(chain(options)), 'blocked', 'download', 'name-mismatch')
+})

@@ -1,0 +1,35 @@
+# Contributing to Copyhop
+
+A real mismatch makes a great first contribution. Reduce the workflow to the
+smallest failing example and replace identifying paths, tokens, private URLs and
+environment variables with synthetic values. Include the action versions,
+expected archive entry, restored location, and the Dockerfile line you expected
+to match. A sanitized example without a patch is welcome.
+
+## Work locally
+
+Use Node.js 20 or newer. Run `npm ci`, `npm test` and `npm run build`.
+Open `dist/copyhop.html` to try the UI. `npm run test:glob` compares with the
+published Actions glob library on Linux. `npm run test:docker` opts into four
+local BuildKit builds. They only send generated fixtures to your Docker daemon.
+
+- `src/workflow.js` parses YAML and proposes small line edits.
+- `src/artifact.js` models the upload and restore paths.
+- `src/docker.js` checks the effective ignore rules and direct COPY sources.
+- `src/index.js` links steps, jobs and paths.
+- `bin/copyhop.js` and `web/app.js` use the same public functions.
+
+Add a failing example before changing a rule. Cite the upstream version or
+reproduction that justifies it. Include a nearby case that should stay
+unchanged. Keep the engine browser-compatible and free of filesystem, shell and
+network access. Prefer an unresolved result when supporting only part of a rule.
+
+## Good starting points
+
+1. Add anonymized examples for real monorepo layouts and multiple upload roots.
+2. Extend Docker character class matching with a BuildKit comparison.
+3. Propose a way to supply the observed number of matching downloads in v5+.
+4. Test keyboard navigation and the editor on a browser you use.
+
+For a new CI provider, open a design discussion first with a minimal failing
+workflow. Please keep changes focused and explain how you tested them.

@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+import { createReadStream, readFileSync } from 'node:fs'
+import { parseArgs } from 'node:util'
+import { trace, applyFix } from '../src/index.js'
+
+const help = `Usage: copyhop FILE --workflow PATH [options]
+
+Trace a workspace-relative POSIX path from upload to Docker COPY.
+Run from the build context root. FILE need not exist locally.
+By default, use <Dockerfile>.dockerignore beside the selected Dockerfile,
+falling back to .dockerignore in the current directory.
+
+  --workflow PATH    Read Actions YAML from PATH or - for stdin
+  --dockerfile PATH  Read PATH instead of Dockerfile
+  --ignore PATH      Use this ignore file instead of either default
+  --job ID           Select the job that builds the image
+  --artifact NAME    Select the uploaded artifact
+  --json             Print the trace as JSON, or {before, after} for replay
+  --replay           Retry a suggested fix in memory, without writing files
+  -h, --help         Show help
+  -v, --version      Show version
+
+Exit codes: 0 pass, 1 blocked, 2 unknown or input error.
+Replay uses the new result if a fix exists. Otherwise after is null.
+
+Example: copyhop dist/app.js --workflow release.yml --replay`
+
+const options = {
+  workflow: { type: 'string' },
+  dockerfile: { type: 'string', default: 'Dockerfile' },
+  ignore: { type: 'string' },
+  job: { type: 'string' },
+  artifact: { type: 'string' },
+  json: { type: 'boolean' },
+  replay: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+  version: { type: 'boolean', short: 'v' },
+}
+
+// Keep untrusted paths and diagnostics on one line, including in CI logs.
+function printable(text) {
+  return text.replace(/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/g,
+    char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'))
+}
+
+async function read(path, optional = false) {
+  const chunks = []
+  let bytes = 0
+  try {
+    for await (const chunk of path === null ? process.stdin : createReadStream(path)) {
+      bytes += chunk.length
+      if (bytes > 1024 * 1024) throw new Error(`${path ?? 'stdin'} exceeds 1 MiB.`)
+      chunks.push(chunk)
+    }
+  } catch (error) {
+    if (optional && error.code === 'ENOENT') return undefined
+    throw error
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+async function readIgnore({ ignore, dockerfile }) {
+  if (ignore !== undefined) return { path: ignore, text: await read(ignore) }
+  for (const path of [`${dockerfile}.dockerignore`, '.dockerignore']) {
+    const text = await read(path, true)
+    if (text !== undefined) return { path, text }
+  }
+  return { text: '' }
+}
+
+function show(result, sources, label = '') {
+  console.log(label + printable(`${result.status.toUpperCase()}  ${result.file}`))
+  for (const step of result.steps) {
+    const source = sources[step.source]
+    const location = source ? `  ${source}${step.line ? ':' + step.line : ''}` : ''
+    const path = step.path ? `  → ${step.path}` : ''
+    const status = step.status.toUpperCase().padEnd(7)
+    console.log(printable(`  ${status}  ${step.title}${path}${location}`))
+    if (step.status === 'skipped') continue
+    console.log(printable(`           ${step.detail} [${step.code}]`))
+    if (step.hint) console.log(printable(`           ${step.hint}`))
+  }
+  if (result.fix) {
+    const operation = result.fix.deleteCount ? 'Replace' : 'Insert at'
+    console.log(printable(`Fix: ${result.fix.title}  (${operation} ${sources.workflow}:${result.fix.line})`))
+    for (const line of result.fix.lines) console.log(printable(`+ ${line}`))
+  }
+}
+
+async function main() {
+  const { values, positionals } = parseArgs({ options, allowPositionals: true })
+  if (values.help) return console.log(help)
+  if (values.version) {
+    const manifest = readFileSync(new URL('../package.json', import.meta.url), 'utf8')
+    return console.log(JSON.parse(manifest).version)
+  }
+  if (positionals.length !== 1 || !positionals[0]) throw new Error('Provide exactly one file to trace.')
+  if (!values.workflow) throw new Error('Provide --workflow PATH or --workflow - for stdin.')
+  const workflow = await read(values.workflow === '-' ? null : values.workflow)
+  const dockerfile = await read(values.dockerfile)
+  const ignore = await readIgnore(values)
+  const input = {
+    workflow, dockerfile, ignore: ignore.text, file: positionals[0],
+    job: values.job, artifact: values.artifact,
+  }
+  const before = trace(input)
+  const after = values.replay && before.fix
+    ? trace({ ...input, workflow: applyFix(workflow, before.fix) })
+    : null
+
+  if (values.json) {
+    console.log(printable(JSON.stringify(values.replay ? { before, after } : before)))
+  } else {
+    const sources = {
+      workflow: values.workflow === '-' ? 'stdin' : values.workflow,
+      dockerfile: values.dockerfile,
+      ignore: ignore.path,
+    }
+    show(before, sources, values.replay ? 'Before  ' : '')
+    if (after) show(after, sources, '\nAfter   ')
+    else if (values.replay) console.log('No automatic fix available.')
+  }
+  process.exitCode = { pass: 0, blocked: 1, unknown: 2 }[(after ?? before).status]
+}
+
+try {
+  await main()
+} catch (error) {
+  // Avoid printing parser excerpts that could contain unrelated settings.
+  console.error(`copyhop: ${printable(error.message.split(/\r?\n/, 1)[0])}`)
+  process.exitCode = 2
+}
