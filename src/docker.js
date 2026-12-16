@@ -79,6 +79,15 @@ function invalid(path, text) {
     typeof text !== 'string' || text.length > MAX_TEXT || text.includes('\0')
 }
 
+// Go's strings.TrimSpace includes U+0085 and preserves U+FEFF. Only the
+// very first BOM in the entire ignore file is stripped by Docker.
+function trimRule(text) {
+  let start = 0, end = text.length
+  while (start < end && /\p{White_Space}/u.test(text[start])) start++
+  while (end > start && /\p{White_Space}/u.test(text[end - 1])) end--
+  return text.slice(start, end)
+}
+
 /** Evaluate a context-relative file against one .dockerignore, in line order. */
 export function checkIgnore(path, ignoreText) {
   if (invalid(path, ignoreText)) return unknown(null, 'Invalid or oversized path or ignore file.')
@@ -88,9 +97,9 @@ export function checkIgnore(path, ignoreText) {
   for (const [index, raw] of lines.entries()) {
     if (raw.startsWith('#')) continue
     const line = index + 1
-    const rule = raw.trim()
+    const rule = trimRule(raw)
     const exception = rule.startsWith('!')
-    const body = exception ? rule.slice(1).trim() : rule
+    const body = exception ? trimRule(rule.slice(1)) : rule
     if (exception && !body) return unknown(line, 'An ignore exception is missing its pattern.')
     const pattern = clean(body, body.startsWith('/'))
     if (!pattern) continue
@@ -146,13 +155,18 @@ function* copyLines(text) {
 function parseCopy(body) {
   const excludes = []
   let parents = false
+  let from = false
   let flagCount = 0
   while (body.startsWith('--')) {
     if (++flagCount > MAX_COPY_ARGS) return null
     const flag = body.split(/\s/, 1)[0]
     body = body.slice(flag.length).trimStart()
     if (/['"\\]/.test(flag)) return null
-    if (/^--from=.+/.test(flag)) return { from: true }
+    if (/^--from=.+/.test(flag)) {
+      if (from || flag.includes('$')) return null
+      from = true
+      continue
+    }
     if (/^--(?:chown|chmod)=.+/.test(flag) || /^--link(?:=true|=false)?$/.test(flag)) continue
     if (/^--parents(?:=true|=false)?$/.test(flag)) {
       parents = flag !== '--parents=false'
@@ -173,11 +187,22 @@ function parseCopy(body) {
     }
   } else {
     if (/['"\\]/.test(body)) return null
-    args = body.split(/\s+/)
+    // Dockerfile shell-form sources use ASCII whitespace separators.
+    args = body.split(/[ \t\r\n\v\f]+/)
   }
   if (args.length < 2 || args.length > MAX_COPY_ARGS ||
       !args.every(arg => typeof arg === 'string' && arg && !/[\x00-\x1f\x7f]/.test(arg))) return null
-  return { sources: args.slice(0, -1), excludes, parents }
+  return { sources: args.slice(0, -1), excludes, parents, from }
+}
+
+// With --parents the first /./ separates path resolution from the include
+// pattern. Flattening it can move .. or a recursive wildcard across the pivot.
+function uncertainParents(source, pattern) {
+  if (!pattern) return true
+  const pivot = source.indexOf('/./')
+  if (pivot < 0) return false
+  const after = source.slice(pivot + 3)
+  return /[*?]/.test(source.slice(0, pivot)) || !clean(after) || after.split('/').includes('..')
 }
 
 /** Check for a direct COPY from the default context in any Dockerfile stage. */
@@ -189,6 +214,7 @@ export function checkCopy(path, dockerfileText) {
   const name = file.split('/').at(-1)
   const match = makeMatcher(file)
   const expected = new Map()
+  const directLines = new Set()
   let unresolved, excluded, from
   for (const item of copyLines(dockerfileText)) {
     if (item.status === 'unknown') return item
@@ -202,10 +228,13 @@ export function checkCopy(path, dockerfileText) {
       from ??= line
       continue
     }
+    directLines.add(line)
     for (const source of copy.sources) {
       const pattern = clean(source)
-      const dynamic = source.includes('$') || source.includes('://') || source.startsWith('git@')
-      const depth = dynamic ? null : match(pattern, copy.parents)
+      // BuildKit expands COPY arguments even after decoding a JSON array.
+      const dynamic = /[$'"\\]/.test(source) || source.includes('://') || source.startsWith('git@')
+      const uncertain = dynamic || (copy.parents && uncertainParents(source, pattern))
+      const depth = uncertain ? null : match(pattern, copy.parents)
       if (depth === null) {
         unresolved ??= unknown(line, 'This COPY source is dynamic, unsupported or too complex to trace.')
         continue
@@ -240,6 +269,8 @@ export function checkCopy(path, dockerfileText) {
   } else if (expected.size === 1) {
     [result.expected, result.line] = expected.entries().next().value
     result.detail = 'COPY expects this filename at a different path in the build context.'
+  } else if (directLines.size === 1 && !from) {
+    result.line = directLines.values().next().value
   } else if (from) {
     result.line = from
     result.detail = 'COPY --from reads another stage, image or named context. No direct COPY selects this file.'

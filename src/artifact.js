@@ -7,6 +7,7 @@ const MAX_INPUT = 8192
 const unknown = (code, detail, hint) => ({ status: 'unknown', code, detail, hint })
 const blocked = (code, detail, hint) => ({ status: 'blocked', code, detail, hint })
 const pass = (code, path, detail) => ({ status: 'pass', code, path, detail })
+const trimmed = value => typeof value === 'string' ? value.trim() : value
 
 function release(ref, latest) {
   if (typeof ref !== 'string' || ref.length > 32) return null
@@ -26,7 +27,7 @@ function validInputs(inputs) {
 function flag(value, fallback = false) {
   if (value === undefined) return fallback
   if (typeof value === 'boolean') return value
-  if (typeof value === 'string') value = value.trim()
+  value = trimmed(value)
   if (['true', 'True', 'TRUE'].includes(value)) return true
   if (['false', 'False', 'FALSE'].includes(value)) return false
   return null
@@ -37,19 +38,37 @@ function validName(name) {
     !['', '.', '..'].includes(name.trim()) && !/[\\/"<>:|?*$\x00-\x1f]/.test(name)
 }
 
+// @actions/glob treats a one-character class as literal when computing
+// search roots. Decode a small unambiguous subset, including [[] for "[".
+function decodeLiterals(part) {
+  let result = ''
+  for (let i = 0; i < part.length; i++) {
+    if (part[i] === '[') {
+      if (part[i + 2] !== ']' || !/[A-Za-z0-9._#\[-]/.test(part[i + 1])) return null
+      result += part[i + 1]
+      i += 2
+    } else {
+      result += part[i]
+    }
+  }
+  return result
+}
+
 // Normalize separators and a leading ./, but never silently normalize away
 // unsupported traversal or a GitHub expression that might change the root.
 function segments(text, glob = false) {
   if (typeof text !== 'string' || !text || text.length > MAX_PATH ||
       text.startsWith('/') || text.startsWith('~') || /[\\$"<>:|\x00-\x1f]/.test(text)) return null
-  if (glob ? /[[\]{}]|[?*+@!]\(/.test(text) : /[*?]/.test(text)) return null
+  if (glob ? /[{}]|[?*+@!]\(/.test(text) : /[*?]/.test(text)) return null
   const parts = text.split('/').filter(Boolean)
   if (parts[0] === '.') parts.shift()
-  if (parts.includes('..') || parts.includes('.')) return null
-  return parts
+  const decoded = glob && text.includes('[') ? parts.map(decodeLiterals) : parts
+  if (decoded.includes(null) || decoded.includes('..') || decoded.includes('.')) return null
+  return decoded
 }
 
 // Each frontier marks all input prefixes reachable after the current token.
+// The action's minimatch uses UTF-16 code units for ?, even on Unicode paths.
 // A star can consume zero or more characters. No regex is built from input.
 function segmentMatches(pattern, text) {
   if (pattern === '*') return true
@@ -89,7 +108,9 @@ function matches(rule, file) {
 }
 
 function parseRules(text) {
-  if (typeof text !== 'string') return null
+  // Expressions are expanded before the globber splits lines. An apparent
+  // comment can introduce new rules if a value contains a newline.
+  if (typeof text !== 'string' || !text.trim() || text.includes('${{')) return null
   const rules = []
   for (let line of text.split('\n')) {
     line = line.trim()
@@ -119,13 +140,13 @@ function commonPrefix(a, b) {
 export function mapUpload(file, inputs, version) {
   const releaseInfo = release(version, 7)
   if (!releaseInfo) return unknown('unsupported-version', 'The upload version is unknown.',
-    'Check the pinned release against upload-artifact v4 through v7.')
+    'Keep any commit pin intact. Verify the archive root and hidden file rules at this revision.')
   const parts = segments(file)
   if (!parts?.length || file.endsWith('/') || !validInputs(inputs)) {
     return unknown('unsupported-input', 'The source path or upload inputs cannot be traced.',
       'Use a workspace-relative file and simple, bounded inputs.')
   }
-  if (!validName(inputs.name ?? 'artifact')) return unknown('unsupported-name',
+  if (!validName(trimmed(inputs.name) ?? 'artifact')) return unknown('unsupported-name',
     'The upload name is not a supported literal.', 'Check the resolved artifact name.')
   if (flag(inputs.archive, true) !== true) return unknown('unsupported-archive',
     'The upload might bypass ZIP creation.', 'Check the raw filename and download mode.')
@@ -174,30 +195,30 @@ export function mapUpload(file, inputs, version) {
 export function mapDownload(entry, artifactName, inputs, version, matchCount) {
   const releaseInfo = release(version, 8)
   if (!releaseInfo) return unknown('unsupported-version', 'The download version is unknown.',
-    'Check the pinned release against download-artifact v4 through v8.')
+    'Keep any commit pin intact. Verify when this revision adds an artifact-name directory.')
   const parts = segments(entry)
   if (!parts?.length || entry.endsWith('/') || !validInputs(inputs)) {
     return unknown('unsupported-input', 'The archive entry or download inputs cannot be traced.',
       'Check the archive path and use simple, bounded inputs.')
   }
-  const name = inputs.name ?? ''
+  const name = trimmed(inputs.name) ?? ''
   if (!validName(artifactName) || (name !== '' && !validName(name))) {
     return unknown('unsupported-name', 'The artifact name is unresolved.',
       'Check the exact upload and download names.')
   }
-  if (inputs['github-token'] || inputs['run-id'] || inputs.repository) {
+  if (trimmed(inputs['github-token']) || trimmed(inputs['run-id']) || trimmed(inputs.repository)) {
     return unknown('unsupported-source', 'The download may refer to a different run.',
       'Verify the source repository and run before comparing paths.')
   }
-  if (inputs['artifact-ids'] || (!name && inputs.pattern)) return unknown('unsupported-selector',
+  if (trimmed(inputs['artifact-ids']) || (!name && trimmed(inputs.pattern))) return unknown('unsupported-selector',
     'The download uses an artifact selector outside this trace.', 'Check the resolved artifact names.')
-  if (name && name.trim() !== artifactName.trim()) return blocked('name-mismatch',
+  if (name && name !== artifactName.trim()) return blocked('name-mismatch',
     'The download requests a different artifact.', 'Match the download name to the upload name.')
   if (matchCount === 0) return blocked('not-selected', 'The download matches no artifacts.',
     'Check that the upload produced the requested artifact.')
   if (flag(inputs['skip-decompress']) !== false) return unknown('unsupported-archive',
     'The download may leave the archive packed.', 'Check skip-decompress before looking for extracted files.')
-  const path = typeof inputs.path === 'string' ? inputs.path.trim() : inputs.path
+  const path = trimmed(inputs.path)
   const dest = segments(path === '' || path === undefined ? '.' : path)
   if (!dest) return unknown('unsupported-path', 'The destination path cannot be resolved.',
     'Use a workspace-relative download directory.')

@@ -1,6 +1,6 @@
 {
   "name": "copyhop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Trace a file from GitHub Actions to Docker COPY and replay a repair offline.",
   "type": "module",
   "license": "MIT",
@@ -30,12 +30,13 @@
     "debugging"
   ],
   "scripts": {
-    "test": "node --test test/*.test.js",
+    "test": "node --test",
     "build": "node web/build.js",
-    "demo": "node bin/copyhop.js dist/app.js --workflow examples/git-context/release.yml --dockerfile examples/git-context/Dockerfile --replay",
-    "test:release": "node test/release.js",
-    "test:glob": "node test/glob-live.js",
-    "test:docker": "node test/docker-live.js --live"
+    "demo": "cd examples/git-context && node ../../bin/copyhop.js dist/app.js --workflow release.yml --replay",
+    "test:release": "node scripts/check-package.js",
+    "test:glob": "node scripts/glob-live.js",
+    "test:docker": "node scripts/docker-live.js --live",
+    "package:local": "npm run build && npm run test:release && node scripts/package-local.js"
   },
   "dependencies": {
     "yaml": "2.9.1"
@@ -46,5 +47,9 @@
     "@fontsource/ibm-plex-mono": "5.3.2",
     "esbuild": "0.28.2",
     "lucide": "1.92.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joaorabuge/copyhop.git"
   }
 }

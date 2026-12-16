@@ -7,13 +7,13 @@ It follows that file from the runner into the artifact, back out into a differen
 job, through the build context and up to `COPY`. Click the first broken step
 to see the source line. Replay a proposed fix before spending another CI run.
 
-[Copyhop 0.1.1-rc.4 · pilot pre-release](https://github.com/joaorabuge/copyhop/releases/tag/v0.1.1-rc.4)
+[Copyhop 0.1.1 release](https://github.com/joaorabuge/copyhop/releases/tag/v0.1.1)
 
 ![Copyhop finds the Git context at line 22 while tracing dist/app.js](docs/trace.png)
 
 ## Try a failure in 30 seconds
 
-[Download the standalone HTML](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1-rc.4/copyhop-0.1.1-rc.4.html) ([SHA-256 checksum](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1-rc.4/copyhop-0.1.1-rc.4.html.sha256)). Open it in your browser and choose **Replay fix**. Try **Two blockers** next: the first change reveals a second, independent path mismatch. No installation, account, or network connection is required once downloaded.
+[Download the starter ZIP](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1/copyhop-0.1.1-starter.zip), extract it and open `START-HERE.html`. The app and example are included. Or [download just the standalone HTML](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1/copyhop-0.1.1.html) ([SHA-256 checksum](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1/copyhop-0.1.1.html.sha256)). Open it in your browser and choose **Replay fix**. Try **Two blockers** next: the first change reveals a second, independent path mismatch. No installation, account, or network connection is required once downloaded.
 
 [Try one pilot case and leave written feedback](https://github.com/joaorabuge/copyhop/issues/1). A GitHub account is needed only to comment.
 
@@ -124,3 +124,9 @@ The optional Docker checks use generated fixtures and `FROM scratch`.
 The normal CLI and browser app work without a Docker installation.
 
 [MIT license](LICENSE) · Created by [João Rabuge](https://github.com/joaorabuge)
+
+**SHA-256 for the standalone HTML**
+
+```text
+de5ddd09dc7fb2fa033ba6a8076142c676656e142dc0cc3fba51ee95d4e49e45
+```

@@ -1,4 +1,71 @@
-import { LineCounter, isAlias, isMap, isScalar, parseDocument, visit } from 'yaml'
+import { LineCounter, isAlias, isMap, isScalar, isSeq, parseDocument, visit } from 'yaml'
+
+// Avoid silently dropping a selector (e.g. WITH) and using action defaults.
+function checkKeys(node, fields) {
+  for (const { key } of node.items) {
+    if (!isScalar(key) || typeof key.source !== 'string') throw new Error('Expected literal workflow keys.')
+    const normalized = key.source.toLowerCase()
+    if (fields.includes(normalized) && key.source !== normalized) {
+      throw new Error('Use lowercase workflow keys before tracing.')
+    }
+  }
+}
+
+function disabled(node) {
+  if (!node.has('if')) return false
+  const condition = node.get('if', true)
+  if (!isScalar(condition)) throw new Error('Expected a scalar condition.')
+  const value = condition.source.trim()
+  const wrapped = /^\$\{\{\s*(.*?)\s*\}\}$/.exec(value)
+  if (!wrapped) return /^false$/i.test(value)
+  // Only recognize explicit falsy literals. Quoted 'false' and '0' are truthy.
+  return /^(?:false|null|''|-?0(?:\.0+)?(?:e[+-]?\d+)?)$/i.test(wrapped[1])
+}
+
+const usesMatrix = value => /\$\{\{[^}]*\bmatrix\b/i.test(value ?? '')
+
+// No expression evaluation: only a Cartesian product with exactly one
+// literal scalar per axis and no include/exclude can pass the matrix gate.
+function singleLiteralMatrix(matrix) {
+  return isMap(matrix) && matrix.items.length > 0 && matrix.items.every(({ key, value }) =>
+    isScalar(key) && /^[a-zA-Z_][\w-]*$/.test(key.source) &&
+    !/^(?:include|exclude)$/i.test(key.source) &&
+    isSeq(value) && value.items.length === 1 && isScalar(value.items[0]) &&
+    ['string', 'number', 'boolean'].includes(typeof value.items[0].value) &&
+    !String(value.items[0].source).includes('${{'))
+}
+
+// The host running Copyhop is independent of the OS being modeled. A missing
+// label is permitted in a reduced fixture. Custom runners must confirm Linux.
+function linuxRunner(node) {
+  if (!node) return true
+  const labels = isMap(node) ? node.get('labels', true) : node
+  const values = isSeq(labels) ? labels.items : [labels]
+  return values.some(label => isScalar(label) && /^(?:linux|ubuntu(?:-.+)?)$/i.test(label.source)) &&
+    values.every(label => isScalar(label) && !/\$\{\{|^(?:macos|windows)(?:-|$)/i.test(label.source))
+}
+
+// Validate only the selected build's ancestors. An iterative traversal keeps
+// long dependency chains off the call stack.
+function checkGraph(graph, start, disabledJobs) {
+  const active = new Set()
+  const done = new Set()
+  const stack = [[start, false]]
+  while (stack.length) {
+    const [job, leaving] = stack.pop()
+    if (leaving) {
+      active.delete(job)
+      done.add(job)
+    } else if (!done.has(job)) {
+      if (!graph.has(job) || active.has(job)) return { invalid: true }
+      if (disabledJobs.has(job)) return { disabledLine: disabledJobs.get(job) }
+      active.add(job)
+      stack.push([job, true])
+      for (const dep of graph.get(job)) stack.push([dep, false])
+    }
+  }
+  return {}
+}
 
 // Keep source locations so explanations and repairs refer to the original text.
 // A syntax error must never print a source excerpt, which may contain secrets.
@@ -15,24 +82,39 @@ export function readWorkflow(text) {
       throw new Error('Expand YAML anchors and merges before tracing.')
     }
   })
+  if (!isMap(doc.contents)) throw new Error('Expected a workflow with a jobs mapping.')
+  checkKeys(doc.contents, ['jobs'])
   const jobs = doc.get('jobs', true)
   if (!isMap(jobs) || !jobs.items.length) throw new Error('Expected a workflow with a jobs mapping.')
   const actions = []
   const graph = new Map()
+  const disabledJobs = new Map()
   for (const { key, value: job } of jobs.items) {
     if (!isMap(job) || !isScalar(key) || !/^[a-zA-Z_][\w-]*$/.test(key.source)) {
       throw new Error('Expected literal job IDs and job mappings.')
     }
+    checkKeys(job, ['if', 'steps', 'needs', 'runs-on', 'strategy'])
     const jobId = key.source
+    const runner = job.get('runs-on', true)
+    const runnerLine = runner && !linuxRunner(runner) ? pos(runner).line : null
+    const strategy = job.get('strategy', true)
+    if (isMap(strategy)) checkKeys(strategy, ['matrix'])
+    const matrix = isMap(strategy) && strategy.get('matrix', true)
+    const matrixLine = matrix && pos(matrix).line
+    const unresolvedMatrix = matrix && !singleLiteralMatrix(matrix)
+    const jobMatrixCondition = usesMatrix(job.get('if', true)?.source)
+    const jobDisabled = disabled(job)
+    if (jobDisabled) disabledJobs.set(jobId, pos(job.get('if', true)).line)
     const deps = job.get('needs', true)
-    const needs = deps?.items ?? (deps ? [deps] : [])
+    const needs = isSeq(deps) ? deps.items : (deps ? [deps] : [])
     if (needs.some(n => !isScalar(n))) throw new Error('Expected job names in needs.')
     graph.set(jobId, needs.map(n => n.source))
     const steps = job.get('steps', true)
     if (!steps) continue
-    if (!Array.isArray(steps.items)) throw new Error('Expected a list of steps.')
+    if (!isSeq(steps)) throw new Error('Expected a list of steps.')
     for (const [index, node] of steps.items.entries()) {
       if (!isMap(node)) throw new Error('Expected a mapping for each step.')
+      checkKeys(node, ['uses', 'with', 'if'])
       const uses = node.get('uses', true)
       if (!uses || typeof uses.value !== 'string') continue
       const [action, ...ref] = uses.value.trim().split('@')
@@ -53,8 +135,14 @@ export function readWorkflow(text) {
       }
       actions.push({
         job: jobId, index, line, lineOf, action: action.toLowerCase(), version, inputs,
-        disabled: [job, node].some(n => String(n.get('if')).trim().toLowerCase() === 'false'),
-        matrix: !!job.getIn(['strategy', 'matrix']), conditional: job.has('if') || node.has('if'),
+        runnerLine, disabled: jobDisabled || disabled(node),
+        matrixLine,
+        unresolvedMatrix: Boolean(unresolvedMatrix || (matrix && (
+          jobMatrixCondition || usesMatrix(node.get('if', true)?.source) || usesMatrix(uses.value) ||
+          Object.entries(inputs).some(([field, value]) =>
+            (action.toLowerCase() !== 'docker/build-push-action' || field !== 'platforms') && usesMatrix(value))
+        ))),
+        conditional: job.has('if') || node.has('if'),
         edit: (key, value, title) => editInput(text, node, key, value, title, pos)
       })
     }
@@ -71,7 +159,7 @@ export function readWorkflow(text) {
     }
     return false
   }
-  return { actions, depends }
+  return { actions, depends, checkDependencies: job => checkGraph(graph, job, disabledJobs) }
 }
 
 // Small line edits retain comments, key order and line endings elsewhere.
