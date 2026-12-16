@@ -7,6 +7,8 @@ It follows that file from the runner into the artifact, back out into a differen
 job, through the build context and up to `COPY`. Click the first broken step
 to see the source line. Replay a proposed fix before spending another CI run.
 
+[Copyhop 0.1.1-rc.4 · pilot pre-release](https://github.com/joaorabuge/copyhop/releases/tag/v0.1.1-rc.4)
+
 ![Copyhop finds the Git context at line 22 while tracing dist/app.js](docs/trace.png)
 
 ## Try a failure in 30 seconds
