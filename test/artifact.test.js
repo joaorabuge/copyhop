@@ -56,6 +56,34 @@ test('honors order, implicit descendants, comments and repeated negation', () =>
   expectStop(upload('Dist/**'), 'blocked', 'not-selected')
 })
 
+test('requires a nonempty upload path and cannot assume expressions stay on one line', () => {
+  for (const inputs of [{}, { path: '' }, { path: '   \n\t' }]) {
+    expectStop(mapUpload(file, inputs, 'v4'), 'unknown', 'unsupported-path')
+  }
+  expectStop(upload('dist\n# ${{ inputs.extra }}'), 'unknown', 'unsupported-path')
+  expectStop(upload('# no paths'), 'blocked', 'not-selected')
+})
+
+test('single-character escapes retain literal search roots and ordered exclusions', () => {
+  expectPath(upload('dist/[p]kg/**'), 'app.js', 'uploaded')
+  expectPath(upload('dist/pkg/[a]pp.js'), 'app.js', 'uploaded')
+  expectStop(upload('dist\n!dist/[p]kg/**'), 'blocked', 'excluded')
+  const inputs = { path: 'dist/[[]slug]/*.js' }
+  expectPath(mapUpload('dist/[slug]/app.js', inputs, 'v7'), 'app.js', 'uploaded')
+  for (const rule of ['dist/[pk]kg', 'dist/[!a]', 'dist/[a-z]', 'dist/[.][.]/pkg', '[.]/dist']) {
+    expectStop(upload(rule), 'unknown')
+  }
+})
+
+test('question marks count UTF-16 code units in the upload glob matcher', () => {
+  for (const [name, single] of [['藏', true], ['é', true], ['e\u0301', false], ['🦆', false]]) {
+    const source = 'out/' + name + '.js'
+    const match = pattern => mapUpload(source, { path: 'out/' + pattern + '.js' }, 'v7')
+    expectPath(match(single ? '?' : '??'), name + '.js', 'uploaded')
+    expectStop(match(single ? '??' : '?'), 'blocked', 'not-selected')
+  }
+})
+
 test('uses the hidden-file default for the specified upload version', () => {
   const hidden = (version, flags = {}) =>
     mapUpload('dist/.cache/app.js', { path: 'dist', ...flags }, version)
@@ -120,6 +148,16 @@ test('explicit name takes precedence over pattern and restores directly', () => 
   expectPath(download({ name: 'bundle', pattern: 'other*' }, 'v4'), 'pkg/app.js', 'downloaded')
   expectPath(download({ name: 'bundle', path: './build/' }), 'build/pkg/app.js', 'downloaded')
   expectStop(download({ name: 'different' }), 'blocked', 'name-mismatch')
+})
+
+test('empty optional download inputs use the unnamed layout for that release', () => {
+  for (const blank of ['', '  ', '\n']) {
+    const inputs = { name: blank, path: blank }
+    expectPath(download(inputs, 'v4', 1), 'bundle/pkg/app.js', 'downloaded')
+    expectPath(download(inputs, 'v5', 1), 'pkg/app.js', 'downloaded')
+    expectStop(download(inputs, 'v5'), 'unknown', 'unknown-count')
+  }
+  expectPath(download({ name: ' bundle\n', path: ' out ' }), 'out/pkg/app.js', 'downloaded')
 })
 
 test('download v5 changed the directory layout when exactly one artifact matches', () => {

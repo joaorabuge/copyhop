@@ -84,6 +84,8 @@ form button.primary {padding:0 25px; font-size:1.17rem;gap:12px}
 .tabs button[aria-pressed=true] {font-weight:715;box-shadow:inset 0 -3px var(--green)}
 #load {font-size:.875rem;gap:6px;min-height:32px;padding:0 11px;flex-shrink:0;border-radius:6px}
 .editor {display:flex;flex-direction:column;overflow:hidden}
+#origin {font-size:.84rem;color:var(--sub);padding:7px 14px;border-top:1px solid var(--rule)}
+#save:disabled {color:var(--sub);opacity:.65;cursor:default}
 .code {display:flex;position:relative;flex:1;min-height:316px;font: .94rem/1.53 var(--mono);font-variant-ligatures:none}
 #gutter,#preview,#source {white-space:pre; font:inherit;tab-size:2;margin:0;padding:10px 0}
 #gutter {width:55px;position:absolute;inset:0 auto 0 0;text-align:right;padding-right:13px;color:#627187;border-right:1px solid #e4eaf0;overflow:hidden;user-select:none}

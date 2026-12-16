@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Trace a generated file across GitHub Actions and Docker COPY. Find the first broken step and replay a change locally.">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-<!-- script-hash -->'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Copyhop · Trace a file</title>
   <link rel="icon" href="data:,">
   <style>/* style */</style>
@@ -22,7 +22,7 @@
     <nav>
       <span class="local"><i data-icon="CloudOff"></i>Local only</span>
       <button id="guide" class="plain"><i data-icon="BookOpen"></i>Guide</button>
-      <a href="https://github.com/joaorabuge" target="_blank" rel="noopener noreferrer" aria-label="João Rabuge on GitHub" title="João Rabuge on GitHub">
+      <a href="https://github.com/joaorabuge/copyhop" target="_blank" rel="noopener noreferrer" aria-label="Copyhop source on GitHub" title="Copyhop source on GitHub">
         <i data-icon="ExternalLink"></i><span>GitHub</span>
       </a>
     </nav>
@@ -56,12 +56,13 @@
           <textarea id="source" wrap="off" aria-label="Source text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" maxlength="262144"></textarea>
         </div>
       </div>
+      <p id="origin"></p>
     </section>
     <section class="panel result" id="result" aria-live="polite" aria-label="Diagnosis"></section>
   </div>
   <footer>
-    <span>Copyhop 0.1.0</span>
-    <button class="plain" id="save"><i data-icon="Download"></i>Save workflow</button>
+    <span>Copyhop <!-- version --></span>
+    <button class="plain" id="save" title="Download a copy as copyhop-workflow.yml"><i data-icon="Download"></i>Save workflow</button>
     <button class="plain" id="settings"><i data-icon="SlidersHorizontal"></i>Trace options</button>
     <!-- source-download -->
   </footer>
@@ -69,7 +70,8 @@
 <dialog id="manual">
   <button class="close plain" aria-label="Close guide"><i data-icon="X"></i></button>
   <h2>Trace a generated file</h2>
-  <p>Start with an example or open a workflow, Dockerfile and matching ignore file. You can drop files onto the editor, paste text or edit any tab. Opening a new workflow keeps the other tabs, so check them before tracing.</p>
+  <p>Try a synthetic example or select Blank inputs to paste your own sources. Open or drop up to three UTF-8 files onto the editor. Each must fit within 1 MiB and 262,144 characters. YAML, Dockerfile and ignore files go to their matching tabs. A single file with an unfamiliar name opens in the active tab.</p>
+  <p>Opening files clears example data and keeps your other inputs. Check all three tabs when changing projects. Use Blank inputs to start fresh.</p>
   <ol>
     <li>Enter the path <strong>before upload</strong>, relative to the runner workspace. For a build without a download, use the generated path in the build job.</li>
     <li>Select <strong>Trace file</strong>. Click a step to inspect its path and source line. Use Trace options for multiple jobs or artifacts.</li>
@@ -78,15 +80,15 @@
   <h3>What a pass means</h3>
   <p>One direct COPY selects this file in at least one stage, assuming the file exists and the steps run. Copyhop does not run shell commands, check file contents, prove the final image or predict the result of a CI run. Use Linux paths, literal action versions and the effective .dockerignore. A Dockerfile-specific ignore file takes precedence.</p>
   <h3>Privacy</h3>
-  <p>Inputs stay in this tab. The report includes paths and line numbers. Check it before sharing. Reloading clears edits.</p>
+  <p>Copyhop does not upload files. Reloading clears edits. Save workflow downloads a copy of the full workflow, including any secrets. Copy report includes file names, paths and line numbers. Check these before sharing.</p>
   <details><summary>Licenses</summary><pre><!-- notices --></pre></details>
 </dialog>
 <dialog id="options">
   <button class="close plain" aria-label="Close options"><i data-icon="X"></i></button>
   <h2>Trace options</h2>
   <p>Leave both fields empty to select a single route automatically.</p>
-  <label>Build job ID<input id="job" placeholder="image" autocomplete="off"></label>
-  <label>Artifact name<input id="artifact" placeholder="site" autocomplete="off"></label>
+  <label>Build job ID<input id="job" placeholder="image" autocomplete="off" spellcheck="false"></label>
+  <label>Artifact name<input id="artifact" placeholder="site" autocomplete="off" spellcheck="false"></label>
   <button class="primary" id="apply">Trace file</button>
 </dialog>
 <div id="toast" role="status" hidden></div>

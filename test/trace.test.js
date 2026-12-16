@@ -288,3 +288,71 @@ test('literal numeric-looking names retain their spelling', () => {
   const options = { upload: 'name: 001\npath: dist', download: 'name: 1\npath: dist' }
   stopped(run(chain(options)), 'blocked', 'download', 'name-mismatch')
 })
+
+test('never certify a Windows or runtime-selected runner using Linux path rules', () => {
+  for (const runner of ['windows-2025', '[self-hosted, Windows, x64]', '{group: build, labels: windows-latest}', 'macos-15', dynamic]) {
+    const source = chain().replace('ubuntu-latest', runner)
+    const result = run(source)
+    const stop = stopped(result, 'unknown', 'upload', 'runner')
+    assert.match(source.split('\n')[stop.line - 1], /runs-on/)
+    assert.match(stop.detail, /Linux/)
+  }
+  const consumer = chain().replace('needs: compile\n    runs-on: ubuntu-latest', 'needs: compile\n    runs-on: windows-latest')
+  stopped(run(consumer), 'unknown', 'upload', 'runner')
+  assert.equal(run(chain().replaceAll('ubuntu-latest', '[self-hosted, linux, x64]')).status, 'pass')
+})
+
+test('literal false expressions disable transfer, job, build and late checkout without running expressions', () => {
+  const never = 'if: ${{ false }}'
+  for (const field of ['actions/upload-artifact@v4', 'actions/download-artifact@v4', 'docker/build-push-action@v6']) {
+    const yaml = chain().replace(field, field + '\n        ' + never)
+    stopped(run(yaml), 'unknown', 'upload', 'disabled')
+  }
+  stopped(run(chain().replace('  compile:', '  compile:\n    ' + never)), 'unknown', 'upload', 'disabled')
+  const later = chain({ after: checkout + '\n        ' + never })
+  assert.equal(run(later).status, 'pass')
+})
+
+test('missing or cyclic needs on the route cannot prove availability', () => {
+  for (const yaml of [
+    chain({ needs: '[compile, typo]' }),
+    chain().replace('  compile:', '  compile:\n    needs: image'),
+    chain().replace('  compile:', '  compile:\n    needs: compile')
+  ]) stopped(run(yaml), 'unknown', 'upload', 'dependency-graph')
+  const independent = chain() + '\n  other:\n    needs: nonexistent\n    steps: []'
+  assert.equal(run(independent).status, 'pass')
+})
+
+test('stdin contexts and ambiguous action inputs never generate a path repair', () => {
+  stopped(run(chain({ context: '"-"' })), 'unknown', 'context', 'unresolved-context')
+  assert.throws(() => run(chain().replace(build, build + '\n        if: [false, true]')), /condition/)
+  assert.throws(() => run(chain().replace('        with:', '        WITH:')), /lowercase/)
+})
+
+test('a disabled prerequisite without any actions makes the downstream build uncertain', () => {
+  const gate = [
+    '  gate:', '    needs: compile', '    if: false', '    runs-on: ubuntu-latest',
+    '    steps: [{run: echo skipped}]'
+  ].join('\n')
+  for (const needs of ['gate', '[compile, gate]']) {
+    const yaml = chain({ needs }) + '\n' + gate
+    const issue = stopped(run(yaml), 'unknown', 'upload', 'disabled')
+    assert.match(yaml.split('\n')[issue.line - 1], /if: false/)
+    assert.equal(run(yaml.replace('if: false', 'if: true')).status, 'pass')
+  }
+  assert.equal(run(chain() + '\n' + gate).status, 'pass')
+})
+
+test('needs must be a job name or a sequence of job names', () => {
+  assert.throws(() => run(chain({ needs: '{}' })), /needs/)
+})
+
+test('wrapped null, numeric zero and empty string skip a step, unlike a nonempty string', () => {
+  const withCondition = expression => chain().replace(build, build + '\n        if: ${{ ' + expression + ' }}')
+  for (const expression of ['null', '0', '-0', "''", '0.0', '0e+2']) {
+    stopped(run(withCondition(expression)), 'unknown', 'upload', 'disabled')
+  }
+  for (const expression of ["'false'", "'0'", '1', '0.1']) {
+    assert.equal(run(withCondition(expression)).status, 'pass')
+  }
+})

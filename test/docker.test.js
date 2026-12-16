@@ -43,6 +43,14 @@ test('a Docker ignore comment starts in column one, with no inline comments', ()
   assert.equal(checkIgnore('logs', '!').status, 'unknown')
 })
 
+test('only the initial ignore-file BOM is stripped, then Go whitespace rules apply', () => {
+  const rules = '\ufeff# header\n\ufeffdist\n\u0085tmp\u0085\n'
+  expect(checkIgnore('dist/app.js', rules), 'pass', 'included', null)
+  expect(checkIgnore('\ufeffdist/app.js', rules), 'blocked', 'ignored', 2)
+  expect(checkIgnore('tmp/app.js', rules), 'blocked', 'ignored', 3)
+  expect(checkIgnore('tmp/app.js', 'tmp\n!\u0085tmp/app.js'), 'pass', 'included', 2)
+})
+
 test('ordinary COPY matches exact paths, ancestors and the context root', () => {
   for (const source of ['app/js/main.js', '/app/js/', 'app', 'foo/../app', '../app/js', '.', '/']) {
     expect(checkCopy('app/js/main.js', 'FROM scratch\ncOpY ' + source + ' /srv/'), 'pass', 'copied', 2)
@@ -68,6 +76,32 @@ test('flags, JSON with spaces, multiple sources and continuations retain the ins
   const text = ['# syntax=docker/dockerfile:1', 'COPY lib/ \\', '# comment', '  dist/ \\', '  /srv/'].join('\r\n')
   expect(checkCopy('dist/app.js', text), 'pass', 'copied', 2)
   expect(checkCopy('lib/config', 'COPY --parents ./lib/config /'), 'pass', 'copied', 1)
+})
+
+test('a nonbreaking space within a COPY source does not split it into two paths', () => {
+  const source = 'COPY dist\u00a0root.js /srv/'
+  expect(checkCopy('dist\u00a0root.js', source), 'pass', 'copied', 1)
+  expect(checkCopy('dist/app.js', source), 'blocked', 'not-copied', null)
+  expect(checkCopy('root.js', source), 'blocked', 'not-copied', null)
+  expect(checkCopy('root.js', 'COPY dist\troot.js /srv/'), 'pass', 'copied', 1)
+})
+
+test('embedded quoting in JSON COPY sources needs expansion before matching or repair', () => {
+  for (const dir of ["'dist'", '"dist"']) {
+    const text = 'COPY ' + JSON.stringify([dir, '/srv/'])
+    expect(checkCopy('dist/app.js', text), 'unknown', 'unsupported', 1)
+    expect(checkCopy(dir + '/app.js', text), 'unknown', 'unsupported', 1)
+    const candidate = 'COPY ' + JSON.stringify([dir + '/app.js', '/srv/'])
+    assert.equal(checkCopy('app.js', candidate).expected, undefined)
+  }
+})
+
+test('COPY --parents does not flatten ambiguous /./ boundaries into normal paths', () => {
+  for (const source of ['**/./*.js', 'dist/./../root.js', 'dist/./', '.']) {
+    expect(checkCopy('dist/js/main.js', 'COPY --parents ' + source + ' /'), 'unknown', 'unsupported', 1)
+  }
+  expect(checkCopy('dist/js/main.js', 'COPY --parents dist/./js /'), 'pass', 'copied', 1)
+  expect(checkCopy('dist/js/main.js', 'COPY --parents **/*.js /'), 'pass', 'copied', 1)
 })
 
 test('COPY globs use pathname segments, including directory sources', () => {
@@ -96,6 +130,13 @@ test('tracks direct context use at any stage without treating another stage as t
   const stages = 'FROM scratch AS builder\nCOPY dist .\nFROM scratch\n' + other
   expect(checkCopy('dist/x', stages), 'pass', 'copied', 2)
   expect(checkCopy('dist/x', '# COPY dist /\nRUN echo COPY dist /'), 'blocked', 'not-copied', null)
+})
+
+test('a --from flag cannot hide unsupported flags, an unresolved stage or missing operands', () => {
+  for (const body of ['--from=x --future /a /b', '--from=$STAGE /a /b', '--from=x --from=y . /', '--from=x /a']) {
+    expect(checkCopy('app.js', 'COPY ' + body), 'unknown', 'unsupported', 1)
+  }
+  expect(checkCopy('app.js', 'COPY --from=0 --chown=1000 /app.js /'), 'blocked', 'not-copied', 1)
 })
 
 test('unsupported syntax cannot prove an absence or turn heredoc content into a COPY', () => {

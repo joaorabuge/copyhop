@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -33,7 +33,8 @@ function fixture(t) {
 test('help and version work without a project', t => {
   const cwd = fixture(t)
   assert.match(run(['--help'], 0, undefined, cwd).stdout, /build context root/)
-  assert.equal(run(['--version'], 0, undefined, cwd).stdout, '0.1.0\n')
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(run(['--version'], 0, undefined, cwd).stdout, version + '\n')
 })
 
 test('plain output shows the loss and proposed edit with source locations', () => {
@@ -88,7 +89,7 @@ test('selectors disambiguate both the build job and its download', () => {
 test('Dockerfile-specific ignore replaces the root rules, even if empty', t => {
   const cwd = fixture(t)
   mkdirSync(join(cwd, 'build'))
-  const path = 'build/release.Dockerfile'
+  const path = join('build', 'release.Dockerfile')
   writeFileSync(join(cwd, path), 'FROM scratch\nCOPY dist/app.js /app.js\n')
   writeFileSync(join(cwd, '.dockerignore'), '# release\ndist\n')
   const args = [...stdin, '--dockerfile', path]
@@ -98,6 +99,33 @@ test('Dockerfile-specific ignore replaces the root rules, even if empty', t => {
   const explicit = run([...args, '--ignore', '.dockerignore'], 1, local, cwd)
   assert.match(explicit.stdout, /\.dockerignore:2/)
   assert.match(run([...args, '--ignore', 'missing'], 2, local, cwd).stderr, /missing/)
+})
+
+test('implicit inputs must be regular files', t => {
+  const cwd = fixture(t)
+  writeFileSync(join(cwd, 'Dockerfile'), 'FROM scratch\nCOPY dist/app.js /app.js\n')
+  mkdirSync(join(cwd, '.dockerignore'))
+  assert.match(run(stdin, 2, local, cwd).stderr, /\.dockerignore.*regular file/)
+})
+
+test('symlinked defaults require explicit selection and never fall through', t => {
+  const cwd = fixture(t)
+  writeFileSync(join(cwd, 'real.Dockerfile'), 'FROM scratch\nCOPY dist/app.js /app.js\n')
+  writeFileSync(join(cwd, 'rules'), 'dist\n')
+  try {
+    symlinkSync('real.Dockerfile', join(cwd, 'Dockerfile'), 'file')
+    symlinkSync('rules', join(cwd, '.dockerignore'), 'file')
+    symlinkSync('missing', join(cwd, 'Dockerfile.dockerignore'), 'file')
+  } catch (error) {
+    if (['EACCES', 'EPERM', 'ENOSYS', 'ENOTSUP'].includes(error.code)) return t.skip('Symlinks unavailable')
+    throw error
+  }
+  assert.match(run(stdin, 2, local, cwd).stderr, /Dockerfile.*--dockerfile/)
+  const args = [...stdin, '--dockerfile', 'Dockerfile']
+  assert.match(run(args, 2, local, cwd).stderr, /Dockerfile\.dockerignore.*--ignore/)
+  rmSync(join(cwd, 'Dockerfile.dockerignore'))
+  assert.match(run(args, 2, local, cwd).stderr, /\.dockerignore.*--ignore/)
+  assert.match(run([...args, '--ignore', '.dockerignore'], 1, local, cwd).stdout, /\.dockerignore:1/)
 })
 
 test('replay can reveal a later unresolved COPY and exits accordingly', t => {
@@ -122,4 +150,52 @@ test('invalid YAML and oversized stdin fail without printing source excerpts', (
   assert.match(invalid.stderr, /YAML/)
   assert.doesNotMatch(invalid.stderr, /PRIVATE_MARKER/)
   assert.match(run(stdin, 2, 'x'.repeat(1024 * 1024 + 1)).stderr, /1 MiB/)
+})
+
+test('empty selectors and repeated input options fail before reading sources', () => {
+  for (const name of ['workflow', 'dockerfile', 'ignore', 'job', 'artifact']) {
+    const option = '--' + name
+    const args = name === 'workflow' ? ['dist/app.js'] : ['dist/app.js', '--workflow', 'missing.yml']
+    for (const flags of [[option + '='], [option, '  '], [option, 'first', option + '=second']]) {
+      const { stderr, stdout } = run([...args, ...flags], 2)
+      assert.equal(stdout, '')
+      assert.ok(stderr.includes(option), stderr)
+      assert.doesNotMatch(stderr, /ENOENT|missing\.yml|first|second/)
+    }
+  }
+})
+
+test('invalid UTF-8 and NUL in source text cannot produce a passing trace', t => {
+  const cwd = fixture(t)
+  const dockerfile = 'FROM scratch\nCOPY dist/app.js /app.js\n'
+  const broken = Buffer.from([0xc3, 0x28])
+  const comment = Buffer.from('# PRIVATE_MARKER ')
+  const malformed = text => Buffer.concat([Buffer.from(text), comment, broken])
+  writeFileSync(join(cwd, 'Dockerfile'), dockerfile)
+  for (const input of [malformed(local), local + '# PRIVATE_MARKER \0']) {
+    const { stderr } = run(stdin, 2, input, cwd)
+    assert.match(stderr, /stdin.*UTF-8/)
+    assert.doesNotMatch(stderr, /PRIVATE_MARKER/)
+  }
+  writeFileSync(join(cwd, 'Dockerfile'), malformed(dockerfile))
+  assert.match(run(stdin, 2, local, cwd).stderr, /Dockerfile.*UTF-8/)
+  writeFileSync(join(cwd, 'Dockerfile'), dockerfile)
+  writeFileSync(join(cwd, '.dockerignore'), malformed(''))
+  assert.match(run(stdin, 2, local, cwd).stderr, /\.dockerignore.*UTF-8/)
+  writeFileSync(join(cwd, 'Dockerfile.dockerignore'), '\uFEFF# aplicação\r\n')
+  assert.match(run(stdin, 0, '\uFEFF' + local, cwd).stdout, /^PASS /)
+})
+
+test('replay treats shell steps and the traced file as data', t => {
+  const cwd = fixture(t)
+  mkdirSync(join(cwd, 'dist'))
+  writeFileSync(join(cwd, 'dist/app.js'), Buffer.from([0xff]))
+  writeFileSync(join(cwd, 'Dockerfile'), 'FROM scratch\nRUN echo PRIVATE_MARKER > docker-ran\nCOPY dist/app.js /app.js\n')
+  const input = workflow.replace(/run: .*/, 'run: echo PRIVATE_MARKER > workflow-ran')
+  for (const flags of [[], ['--json']]) {
+    const { stdout } = run([...stdin, '--replay', ...flags], 0, input, cwd)
+    assert.doesNotMatch(stdout, /PRIVATE_MARKER/)
+    assert.equal(existsSync(join(cwd, 'workflow-ran')), false)
+    assert.equal(existsSync(join(cwd, 'docker-ran')), false)
+  }
 })

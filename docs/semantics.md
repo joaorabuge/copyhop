@@ -41,6 +41,16 @@ generated version as a blocked route even if that build succeeds.
 
 ## Confidence and limits
 
+- The host and the modeled runner are separate. A missing `runs-on` in a
+  reduced example assumes Linux. For explicit runners the selected upload and
+  build need a Linux or Ubuntu label. Windows, macOS, dynamic and unrecognized
+  labels give an unresolved result. Keep workflow keys such as `with` lowercase.
+- A missing or cyclic prerequisite of the build stops the trace. A literal
+  `if: false` on a prerequisite makes the downstream result uncertain, including
+  when a status function might let a downstream job run. Inside expression
+  delimiters the parser also recognizes null, decimal zero and the empty string.
+  See [job dependencies](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idneeds)
+  and [expression literals](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#literals).
 - Assume the selected jobs and steps run successfully, the named artifact exists,
   and no unmodeled step moves, deletes or overwrites the file. Literal false
   conditions on traced actions stop the trace. General expressions are never
@@ -52,10 +62,14 @@ generated version as a blocked route even if that build succeeds.
   SHA action references and dynamic paths may be unresolved. Keep real action
   pins intact. For a local experiment substitute the verified release in a copy.
 - Complex glob classes, escapes, quoted shell paths, heredocs and combinations
-  such as `--parents` with `--exclude` may be unresolved. Invalid YAML, anchors,
+  such as `--parents` with path pivots may be unresolved. A build context of
+  `-` requires external input. Ignore-file BOMs use Docker's first-line handling.
+  Upload patterns support selected single-character bracket escapes such as
+  `[[]` and `[1]`. Broader classes can be unresolved. Invalid YAML, anchors,
   aliases and merges are rejected. This is a path model, not a workflow validator.
 - Inputs are limited to 262,144 UTF-16 code units per document, 1 MiB per file
-  on the CLI and 1,024 characters per workspace path. Matching has additional
+  on CLI reads and browser file imports, and 1,024 UTF-16 code units per
+  workspace path. Use UTF-8 without NUL bytes. Matching has additional
   complexity limits. Supply a smaller reproducer when needed.
 - Eligible repairs are small edits to a block-style YAML mapping. A default Git
   context can switch to a checked-out workspace. A named download can change

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { createReadStream, readFileSync } from 'node:fs'
+import { isUtf8 } from 'node:buffer'
+import { constants, createReadStream, lstatSync, readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { trace, applyFix } from '../src/index.js'
 
@@ -9,6 +10,8 @@ Trace a workspace-relative POSIX path from upload to Docker COPY.
 Run from the build context root. FILE need not exist locally.
 By default, use <Dockerfile>.dockerignore beside the selected Dockerfile,
 falling back to .dockerignore in the current directory.
+Use UTF-8 text without NUL bytes. Automatic paths must be regular files.
+Select trusted symlinks explicitly with --dockerfile or --ignore.
 
   --workflow PATH    Read Actions YAML from PATH or - for stdin
   --dockerfile PATH  Read PATH instead of Dockerfile
@@ -27,7 +30,7 @@ Example: copyhop dist/app.js --workflow release.yml --replay`
 
 const options = {
   workflow: { type: 'string' },
-  dockerfile: { type: 'string', default: 'Dockerfile' },
+  dockerfile: { type: 'string' },
   ignore: { type: 'string' },
   job: { type: 'string' },
   artifact: { type: 'string' },
@@ -43,26 +46,35 @@ function printable(text) {
     char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'))
 }
 
-async function read(path, optional = false) {
+async function read(path, flags = 'r') {
   const chunks = []
   let bytes = 0
-  try {
-    for await (const chunk of path === null ? process.stdin : createReadStream(path)) {
-      bytes += chunk.length
-      if (bytes > 1024 * 1024) throw new Error(`${path ?? 'stdin'} exceeds 1 MiB.`)
-      chunks.push(chunk)
-    }
-  } catch (error) {
-    if (optional && error.code === 'ENOENT') return undefined
-    throw error
+  for await (const chunk of path === null ? process.stdin : createReadStream(path, { flags })) {
+    bytes += chunk.length
+    if (bytes > 1024 * 1024) throw new Error(`${path ?? 'stdin'} exceeds 1 MiB.`)
+    chunks.push(chunk)
   }
-  return Buffer.concat(chunks).toString('utf8')
+  const data = Buffer.concat(chunks)
+  if (!isUtf8(data) || data.includes(0)) {
+    throw new Error(`${path ?? 'stdin'} must be UTF-8 text without NUL bytes.`)
+  }
+  return data.toString('utf8')
 }
 
-async function readIgnore({ ignore, dockerfile }) {
+function readDefault(path, option, optional = false) {
+  const file = lstatSync(path, { throwIfNoEntry: !optional })
+  if (!file) return undefined
+  if (!file.isFile()) {
+    throw new Error(`${path} must be a regular file. Select a trusted path with ${option} PATH.`)
+  }
+  // Where supported, guard against a symlink or FIFO replacing the checked file.
+  return read(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+}
+
+async function readIgnore(ignore, dockerfile) {
   if (ignore !== undefined) return { path: ignore, text: await read(ignore) }
   for (const path of [`${dockerfile}.dockerignore`, '.dockerignore']) {
-    const text = await read(path, true)
+    const text = await readDefault(path, '--ignore', true)
     if (text !== undefined) return { path, text }
   }
   return { text: '' }
@@ -88,17 +100,27 @@ function show(result, sources, label = '') {
 }
 
 async function main() {
-  const { values, positionals } = parseArgs({ options, allowPositionals: true })
+  const { values, positionals, tokens } = parseArgs({ options, allowPositionals: true, tokens: true })
   if (values.help) return console.log(help)
   if (values.version) {
     const manifest = readFileSync(new URL('../package.json', import.meta.url), 'utf8')
     return console.log(JSON.parse(manifest).version)
   }
-  if (positionals.length !== 1 || !positionals[0]) throw new Error('Provide exactly one file to trace.')
+  const seen = new Set()
+  for (const { kind, name, value } of tokens) {
+    if (kind !== 'option' || value === undefined) continue
+    if (seen.has(name)) throw new Error(`Specify --${name} only once.`)
+    if (!value.trim()) throw new Error(`Provide a non-empty value for --${name}.`)
+    seen.add(name)
+  }
+  if (positionals.length !== 1 || !positionals[0].trim()) throw new Error('Provide exactly one file to trace.')
   if (!values.workflow) throw new Error('Provide --workflow PATH or --workflow - for stdin.')
   const workflow = await read(values.workflow === '-' ? null : values.workflow)
-  const dockerfile = await read(values.dockerfile)
-  const ignore = await readIgnore(values)
+  const dockerfilePath = values.dockerfile ?? 'Dockerfile'
+  const dockerfile = values.dockerfile
+    ? await read(dockerfilePath)
+    : await readDefault(dockerfilePath, '--dockerfile')
+  const ignore = await readIgnore(values.ignore, dockerfilePath)
   const input = {
     workflow, dockerfile, ignore: ignore.text, file: positionals[0],
     job: values.job, artifact: values.artifact,
@@ -113,7 +135,7 @@ async function main() {
   } else {
     const sources = {
       workflow: values.workflow === '-' ? 'stdin' : values.workflow,
-      dockerfile: values.dockerfile,
+      dockerfile: dockerfilePath,
       ignore: ignore.path,
     }
     show(before, sources, values.replay ? 'Before  ' : '')

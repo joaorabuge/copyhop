@@ -35,7 +35,7 @@ export function trace({ file, workflow, dockerfile, ignore = '', job, artifact }
     throw new Error('Enter one literal workspace-relative file path, such as dist/app.js.')
   }
   file = directory(file)
-  const { actions: all, depends } = readWorkflow(workflow)
+  const { actions: all, depends, checkDependencies } = readWorkflow(workflow)
   const steps = []
   function note(id, result, location) {
     steps.push({ id, title: stages[id], ...result, ...location })
@@ -60,6 +60,18 @@ export function trace({ file, workflow, dockerfile, ignore = '', job, artifact }
   }
   const build = builds[0]
   if (build.disabled) return finish('upload', problem('disabled', 'The selected build is disabled by a literal condition.'), at(build))
+  const dependencies = checkDependencies(build.job)
+  if (dependencies.disabledLine) return finish('upload', problem('disabled',
+    'An upstream job is disabled by a literal condition.',
+    'Check whether downstream jobs run after a skip. Status expressions such as always() are not evaluated.'),
+  { source: 'workflow', line: dependencies.disabledLine })
+  if (dependencies.invalid) return finish('upload', problem('dependency-graph',
+    'This job depends on a missing job or a cycle.', 'Check the needs list of the build and its upstream jobs.'), at(build))
+  function unsupportedRunner(step) {
+    return finish('upload', problem('runner', 'The selected runner cannot be verified as Linux.',
+      'Resolve the runner label first. Copyhop models Linux paths only.'), { source: 'workflow', line: step.runnerLine })
+  }
+  if (build.runnerLine) return unsupportedRunner(build)
   const before = all.filter(s => s.job === build.job && s.index < build.index)
   const downloads = before.filter(s => s.action === actions.download)
   const uploads = all.filter(s => s.action === actions.upload)
@@ -96,6 +108,7 @@ export function trace({ file, workflow, dockerfile, ignore = '', job, artifact }
     }
     if (upload.matrix || download.matrix) return finish('upload', problem('matrix',
       'A matrix may produce multiple versions of this path.', 'Isolate one resolved matrix job.'), at(upload))
+    if (upload.runnerLine) return unsupportedRunner(upload)
     const packed = mapUpload(file, upload.inputs, upload.version)
     if (packed.status !== 'pass') return finish('upload', packed, at(upload, 'path'))
     entry = packed.path
@@ -135,7 +148,7 @@ export function trace({ file, workflow, dockerfile, ignore = '', job, artifact }
       'Check out the repository before generating files. Review .dockerignore for sensitive files before using context: .',
       'blocked'), at(build, 'context'), fix)
   }
-  const root = context.includes('{{') ? null : directory(context)
+  const root = context === '-' || context.includes('{{') ? null : directory(context)
   if (root === null) return finish('context', problem('unresolved-context',
     'The build context cannot be resolved locally.', 'Provide a literal relative workspace directory.'), at(build, 'context'))
   if (!inside(restored, root) || restored === root) return finish('context', problem('outside-context',

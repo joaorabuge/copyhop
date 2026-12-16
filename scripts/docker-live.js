@@ -1,4 +1,4 @@
-// Opt in with `node test/docker-live.js --live` on a Linux Docker BuildKit host.
+// Opt in with `node scripts/docker-live.js --live` on a Linux Docker BuildKit host.
 // Only generated files are sent to Docker. No image, registry or RUN is needed.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -9,7 +9,8 @@ import { checkCopy, checkIgnore } from '../src/docker.js'
 
 const files = [
   'root.js', 'dist/app.js', 'dist/app.map', 'dist/js/main.js', 'dist/js/main.map',
-  'app/dist/deep.js', 'assets/icon one.svg', 'tmp/cache', 'src/tmp/value', 'dist-old/data'
+  'app/dist/deep.js', 'assets/icon one.svg', 'tmp/cache', 'src/tmp/value', 'dist-old/data',
+  'dist\u00a0root.js'
 ]
 
 // Each output file carries its own source path, even when COPY changes the layout.
@@ -59,11 +60,12 @@ if (process.argv.includes('--live')) {
     verify(root, 'copy', '', [
       '.', 'dist/', '../dist/app.js', 'dist/*.js', '**/*.js', ['assets/icon one.svg', 'tmp/cache'],
       '--exclude=*.js dist/', '--exclude=**/*.map .', '--exclude=*.js dist/app.js',
-      '--chown=1000:1000 --chmod=0755 dist/js/'
+      '--chown=1000:1000 --chmod=0755 dist/js/', 'dist\u00a0root.js'
     ])
     verify(root, 'exception', '/dist/\n!dist/js/main.js\n')
     verify(root, 'recursive', '**/tmp\n**/*.map\n*.js\n')
     verify(root, 'last-rule', '*\n!dist/\ndist/js/\n!dist/js/main.map\n')
+    verify(root, 'whitespace', '# heading\n\ufeffdist\n\u0085tmp\n')
   } finally {
     rmSync(root, { recursive: true })
   }

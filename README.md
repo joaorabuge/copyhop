@@ -9,20 +9,29 @@ to see the source line. Replay a proposed fix before spending another CI run.
 
 ![Copyhop finds the Git context at line 22 while tracing dist/app.js](docs/trace.png)
 
-## Try a failure in 30 seconds
+## Your first trace in 60 seconds
 
-Have the standalone **copyhop.html** file? Open it in your browser and choose
-**Replay fix**. Try **Two blockers** next. The first change reveals a second,
-independent path mismatch. No server, login or network connection is required.
+**Have the standalone HTML?** Open it in a browser. The **Git context**
+example stops at line 22. Select **Replay fix** and look for **Passed**.
+Next choose **Two blockers**. Replay once to reveal a second missing path,
+then replay again. **Undo** takes you back one edit. Everything runs in
+the tab without a server or login.
 
-From a source checkout, use Node.js 20 or newer.
+**Starting from source?** Use Git, Node.js 20+ and npm. The first install
+downloads packages from npm and needs development dependencies for the UI.
+No global npm packages, Docker daemon or GitHub credentials are required.
 
 ```sh
-npm ci
+git clone https://github.com/joaorabuge/copyhop.git
+cd copyhop
+npm ci --include=dev
 npm run demo
 npm run build
-# Open dist/copyhop.html in a browser.
 ```
+
+Look for **BLOCKED** followed by **PASS** in the terminal. Open
+`dist/copyhop.html` for the interactive version. The CLI and standalone
+page work offline after setup. Initial download time varies.
 
 The [sample workflow](examples/git-context/release.yml) builds `dist/app.js`
 and uploads the directory `dist/`. The archive contains `app.js`. The next job
@@ -52,23 +61,38 @@ No runner, shell command or Docker build from your workflow is executed.
 
 ## Trace your own file
 
-In the browser, open or drop your YAML, Dockerfile and applicable ignore file
-onto the editor. Enter the file's path **before upload**. Without an artifact
-transfer, use its location immediately before the build. Click **Trace file**.
-The editor keeps all inputs in the current tab. Save a copy if you want to keep edits.
+In the browser choose **Blank inputs**. Open or drop your workflow,
+Dockerfile and effective ignore file onto the editor. Check the file names
+and roles. Enter the file's path **before upload** and click **Trace file**.
+Without an artifact transfer, use its location immediately before the build.
+Opening files or pasting over an entire example removes other sample inputs.
+A partial edit keeps the rest of the example. Save a copy before closing the tab.
 
-For the CLI, run `npm link` from the source checkout after `npm ci`, or invoke
-`node /path/to/copyhop/bin/copyhop.js` directly. Run from your build context root.
+In a source checkout, try this command after installation.
 
 ```sh
-copyhop dist/app.js --workflow .github/workflows/release.yml
-copyhop dist/app.js --workflow release.yml --job image --artifact site --replay
-copyhop dist/app.js --workflow - --dockerfile docker/release.Dockerfile --json < release.yml
+node bin/copyhop.js dist/app.js --workflow examples/git-context/release.yml --dockerfile examples/git-context/Dockerfile --replay --json
 ```
 
-Use `--ignore PATH` for an explicit ignore file. Otherwise the CLI checks
-`<Dockerfile>.dockerignore` first and then `.dockerignore` in the current directory.
-Supply the actual Dockerfile used by your workflow. It defaults to `Dockerfile`.
+For another project, change into its build context root. Invoke the CLI
+from the checkout by path, replacing the example paths below with yours.
+The file being traced always uses forward slashes relative to the runner
+workspace. CLI input files use your host's paths.
+
+```sh
+node /path/to/copyhop/bin/copyhop.js dist/app.js --workflow release.yml --job image --artifact site
+```
+
+Use `--workflow -` to read YAML from standard input. Supply the actual
+`--dockerfile PATH` used by the build. It defaults to `Dockerfile`.
+Unless given `--ignore PATH`, the CLI looks for `<Dockerfile>.dockerignore`
+and then `.dockerignore` in the current directory. Use regular files for
+automatic selection and explicitly name only trusted symlinks.
+
+Copyhop reads the configuration as UTF-8 text. It never opens the generated
+path to find its contents. Analysis runs locally without executing input,
+contacting GitHub or starting Docker. Copied reports include file names and
+paths. Review them before sharing. The **GitHub** link opens an external site.
 
 | Exit | Meaning |
 | --- | --- |
@@ -79,7 +103,7 @@ Supply the actual Dockerfile used by your workflow. It defaults to `Dockerfile`.
 `--json` returns the trace. `--replay` tries one suggested change and uses the
 new result for the exit code. Combining them returns `{before, after}`. The
 `after` field is null when no edit is available. For CI checks on what is
-actually committed, omit `--replay`. Review paths and names before sharing reports.
+actually committed, omit `--replay`.
 
 ## Use the engine
 
@@ -104,6 +128,8 @@ It assumes a regular file exists at the starting path and the selected steps run
 A **pass** means at least one direct `COPY` selects that version of the file.
 Later stages, shell commands and the final image are outside this model.
 Complex selectors and expressions can produce an unresolved result.
+Linux is the tested CLI host. Native macOS and Windows checks are pending.
+A Windows or macOS workflow runner is outside the path model on every host.
 
 - [Supported syntax, assumptions and upstream references](docs/semantics.md)
 - [Real reports, alternatives and a reproducible Docker experiment](docs/research.md)
@@ -114,7 +140,7 @@ Complex selectors and expressions can produce an unresolved result.
 ```sh
 npm test             # Unit, integration and CLI tests
 npm run test:glob    # Compare predictions with @actions/glob on Linux
-npm run test:docker  # Compare predictions with four local BuildKit builds
+npm run test:docker  # Compare predictions with five local BuildKit builds
 npm run build && npm run test:release  # Check embedded licenses and package links
 ```
 

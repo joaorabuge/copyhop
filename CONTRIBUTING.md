@@ -10,7 +10,7 @@ to match. A sanitized example without a patch is welcome.
 
 Use Node.js 20 or newer. Run `npm ci`, `npm test` and `npm run build`.
 Open `dist/copyhop.html` to try the UI. `npm run test:glob` compares with the
-published Actions glob library on Linux. `npm run test:docker` opts into four
+published Actions glob library on Linux. `npm run test:docker` opts into five
 local BuildKit builds. They only send generated fixtures to your Docker daemon.
 
 - `src/workflow.js` parses YAML and proposes small line edits.
@@ -33,3 +33,30 @@ network access. Prefer an unresolved result when supporting only part of a rule.
 
 For a new CI provider, open a design discussion first with a minimal failing
 workflow. Please keep changes focused and explain how you tested them.
+
+## Check the standalone page
+
+After building, run `python3 scripts/check-browser.py` from the checkout
+if Python Playwright and Chromium are available. This optional QA tool loads
+the built HTML into offline browser contexts at two viewport sizes. It tests
+the example, two repairs, undo and file handling. Neither Python nor
+Playwright is required to build or use Copyhop.
+
+## Prepare a local review build
+
+Use a fresh, clean Git checkout on Linux. Run `npm ci --include=dev`,
+`npm test`, `npm run demo` and `npm run package:local`. The last command
+builds the page, checks the packed documentation, licenses and script hash,
+and writes a source ZIP, standalone page, CLI tarball, build record and
+SHA-256 manifest to `dist/copyhop-<version>/`. This step requires Git.
+It creates no tags and publishes nothing. The tarball needs its runtime
+dependency at install time.
+
+Run `sha256sum --check SHA256SUMS.txt` inside the output directory.
+For a reproducibility check, repeat in another checkout of the same commit
+using the Node, npm and Git versions in `BUILD.json` and compare manifests.
+Use a trusted manifest to check an external download.
+
+On a public repository, a manual CI run also tests macOS and Windows hosts.
+Check those results before announcing support. Tests that require filesystem
+symlinks may be skipped if the host lacks permission.
