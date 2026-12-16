@@ -16,7 +16,10 @@
     "src",
     "bin",
     "examples",
-    "docs/semantics.md"
+    "CONTRIBUTING.md",
+    "docs/semantics.md",
+    "docs/research.md",
+    "docs/trace.png"
   ],
   "keywords": [
     "github-actions",
@@ -30,6 +33,7 @@
     "test": "node --test test/*.test.js",
     "build": "node web/build.js",
     "demo": "node bin/copyhop.js dist/app.js --workflow examples/git-context/release.yml --dockerfile examples/git-context/Dockerfile --replay",
+    "test:release": "node test/release.js",
     "test:glob": "node test/glob-live.js",
     "test:docker": "node test/docker-live.js --live"
   },

@@ -1,9 +1,9 @@
 import { trace, applyFix } from '../src/index.js'
-import { createElement, CloudOff, BookOpen, File, ArrowRight, ChevronDown, Folder,
+import { createElement, CloudOff, BookOpen, ExternalLink, File, ArrowRight, ChevronDown, Folder,
   FolderOpen, Upload, Download, GitBranch, Funnel, Layers, Check, X, CircleHelp,
   RotateCcw, Copy, Undo2, Minus, SlidersHorizontal } from 'lucide'
 
-const icons = { CloudOff, BookOpen, File, ArrowRight, ChevronDown, FolderOpen,
+const icons = { CloudOff, BookOpen, ExternalLink, File, ArrowRight, ChevronDown, FolderOpen,
   Download, X, SlidersHorizontal }
 const icon = shape => createElement(shape, { 'aria-hidden': 'true' })
 const $ = selector => document.querySelector(selector)

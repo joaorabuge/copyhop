@@ -11,8 +11,9 @@ const { outputFiles } = await build({
     EXAMPLE_DOCKER: JSON.stringify(fixture('Dockerfile'))
   }
 })
-const notices = ['yaml', 'lucide', '@fontsource-variable/inter', '@fontsource/ibm-plex-mono']
+const thirdParty = ['yaml', 'lucide', '@fontsource-variable/inter', '@fontsource/ibm-plex-mono']
   .map(name => name + '\n' + utf('node_modules/' + name + '/LICENSE')).join('\n\n')
+const notices = 'Copyhop\n' + utf('LICENSE') + '\nThird-party licenses\n\n' + thirdParty
 const css = utf('web/style.css').replaceAll(/url\(npm:([^)]+)\)/g, (_, file) =>
   'url(data:font/woff2;base64,' + read('node_modules/' + file).toString('base64') + ')')
 const html = utf('web/index.html')

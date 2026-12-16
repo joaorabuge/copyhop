@@ -115,6 +115,7 @@ Complex selectors and expressions can produce an unresolved result.
 npm test             # Unit, integration and CLI tests
 npm run test:glob    # Compare predictions with @actions/glob on Linux
 npm run test:docker  # Compare predictions with four local BuildKit builds
+npm run build && npm run test:release  # Check embedded licenses and package links
 ```
 
 The optional Docker checks use generated fixtures and `FROM scratch`.
