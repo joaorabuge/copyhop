@@ -46,6 +46,11 @@ const titles = {
   'checkout-version': 'Check the checkout revision',
   'build-version': 'Check the build action revision',
   'unsupported-version': 'Check the artifact action revision',
+  'retained-input': 'Check the retained inputs',
+  'dockerfile-mismatch': 'Check the Dockerfile path',
+  'ignore-mismatch': 'Check the ignore file',
+  'dockerfile-selector': 'Check the Dockerfile selector',
+  'unresolved-download': 'Check the download selector',
   'not-copied': 'COPY misses the file',
   'outside-context': 'Outside the build directory',
   'ignored': 'An ignore rule excludes the file',
@@ -64,6 +69,9 @@ const labels = { pass: 'Passed', blocked: 'Blocked', unknown: 'Unresolved', skip
 let data, names, report, selected, tab, custom, toastTimer
 const history = []
 const supplied = new Set()
+const retained = new Map()
+const dockerPath = $('#dockerPath')
+let origins, dockerName
 let revision = 0
 let options = { job: '', artifact: '' }
 
@@ -77,6 +85,10 @@ function toast(message) {
 function loadExample(name) {
   revision++
   supplied.clear()
+  retained.clear()
+  origins = {}
+  dockerName = null
+  dockerPath.value = name === 'Blank inputs' ? '' : 'Dockerfile'
   const example = examples[name]
   data = { dockerfile: EXAMPLE_DOCKER, ignore: '', ...example }
   names = { ...defaultNames }
@@ -139,10 +151,32 @@ function openTab(next, line) {
   source.scrollLeft = 0
   syncScroll()
 }
+function originOf(key) {
+  const origin = origins[key] ?? (key === 'path' || data[key] ? 'Example' : 'Not supplied')
+  const state = retained.has(key) ? ' · Retained from previous workflow (' + retained.get(key) + ')' : ''
+  return origin + state + (key === 'workflow' && history.length ? ' · Replay' : '')
+}
+function describe(key) {
+  const value = origins[key] || data[key] ? names[key] + ' · ' + originOf(key) : 'Not supplied'
+  const path = key === 'dockerfile' && supplied.has(key) ?
+    ' · ' + (dockerPath.value ? origins.binding : 'Path unconfirmed') : ''
+  return roles[key] + ' · ' + value + path
+}
 function refreshEditor() {
   $('#save').disabled = !data.workflow.trim()
-  const origin = supplied.has(tab) ? 'Your input' : data[tab] ? 'Synthetic example' : 'Empty tab'
-  $('#origin').textContent = roles[tab] + ' · ' + origin + ' · Local only. No uploads.'
+  $('#origin').textContent = roles[tab] + ' · ' + originOf(tab) + ' · Local only. No uploads.'
+  $('#inputs').hidden = !supplied.size
+  $('#inputList').replaceChildren(...Object.keys(roles).map(key =>
+    element('span', retained.has(key) ? 'retained' : '', describe(key))))
+  if (file.value) $('#inputList').append(element('span', '', 'Generated path · ' + originOf('path')))
+  $('#kept').hidden = !retained.size
+  $('#binding').hidden = !supplied.has('dockerfile') || retained.has('dockerfile')
+}
+function focusResult() {
+  // Rendering replaces the invoking button. Keep keyboard navigation in the diagnosis.
+  const next = $('#result .actions button') ?? $('#result h2')
+  if (next.tagName === 'H2') next.tabIndex = -1
+  next.focus()
 }
 function undoButton(cls = '') {
   return button('Undo', () => {
@@ -155,6 +189,7 @@ function undoButton(cls = '') {
       picker.value = previous.example
     }
     analyze()
+    focusResult()
   }, cls, Undo2)
 }
 function invalidate(message = 'Trace the updated inputs', detail = 'Enter a path and select Trace file to run a new analysis.') {
@@ -179,7 +214,13 @@ function analyze() {
     }
   }
   try {
-    report = trace({ ...data, file: file.value, ...options })
+    report = trace({
+      ...data, file: file.value, ...options,
+      sources: { workflow: names.workflow, dockerfile: names.dockerfile,
+        ignore: supplied.has('ignore') || data.ignore ? names.ignore : null },
+      ignoreName: supplied.has('ignore') && names.ignore !== roles.ignore ? names.ignore : null,
+      dockerfilePath: dockerPath.value || null, dockerfileName: dockerName, retained: [...retained.keys()]
+    })
   } catch (e) {
     invalidate('Check the inputs', e.message)
     openTab(tab || 'workflow')
@@ -231,7 +272,7 @@ function inspect(step) {
   }
   let note = step.hint
   if (step.code === 'git-context' && replayable) note = 'Review .dockerignore before sending workspace files to Docker.'
-  if (step.code === 'copied') note = 'Assumes the file exists and the steps run. A later stage can still omit this file.'
+  if (step.code === 'copied') note = 'Assumes the generated file exists and the selected steps run.'
   if (note) target.append(element('p', 'hint', note))
   const actions = element('div', 'actions')
   if (replayable) actions.append(button('Replay fix', () => {
@@ -239,6 +280,7 @@ function inspect(step) {
     data.workflow = applyFix(data.workflow, fix)
     markCustom()
     analyze()
+    focusResult()
     toast('Replayed in memory. Original files unchanged.')
   }, 'primary', RotateCcw))
   if (history.length) actions.append(undoButton(replayable ? '' : 'primary'))
@@ -255,9 +297,17 @@ function download(name, text) {
 }
 async function copyReport() {
   const text = ['Copyhop · ' + report.status + ' · ' + report.file,
+    ...Object.keys(roles).map(describe),
+    'Generated path · ' + originOf('path'),
+    'Active Dockerfile path · ' + (report.inputs.dockerfilePath || dockerPath.value || 'Unconfirmed'),
+    'Expected Dockerfile path · ' + (report.inputs.expectedDockerfile ?? 'Unresolved'),
+    'Build job · ' + (report.inputs.job ?? 'Unresolved'),
+    'Artifact selector · ' + (report.inputs.artifact || 'No resolved selection'),
     ...report.steps.map(s => [s.title, s.status, s.path, s.source && names[s.source] +
-      (s.line ? ':' + s.line : ''), s.detail].filter(Boolean).join(' · ')),
-    'Static trace. Assumes the source exists and the selected steps run.'].join('\n')
+      (s.line ? ':' + s.line : ''), s.detail, s.status === 'unknown' && s.hint].filter(Boolean).join(' · ')),
+    'Static trace. Assumes the generated file exists and the selected steps run.',
+    'A direct COPY match does not guarantee inclusion in the final image.']
+    .map(line => line.replace(/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/g, ' ')).join('\n')
   try {
     await navigator.clipboard.writeText(text)
     toast('Report copied')
@@ -275,7 +325,18 @@ function markCustom() {
   refreshEditor()
 }
 // A replay changes the example workflow but does not make it an imported source.
+function replacingWorkflow() {
+  if (supplied.has('workflow')) {
+    if (origins.path === 'Entered') origins.path = 'Reused path from previous workflow (' + names.workflow + ')'
+    for (const key of ['dockerfile', 'ignore']) {
+      if (supplied.has(key) && !retained.has(key)) retained.set(key, names.workflow)
+    }
+  }
+  history.length = 0
+  options = { job: '', artifact: '' }
+}
 function clearExampleInputs() {
+  if (!supplied.has('dockerfile')) dockerPath.value = ''
   for (const key of Object.keys(defaultNames)) {
     if (!supplied.has(key)) data[key] = ''
   }
@@ -313,11 +374,14 @@ async function importFiles(files) {
   const replaced = Object.keys(batch).filter(key => supplied.has(key) && data[key])
   if (replaced.length && !confirm('Replace your current ' + replaced.map(key => names[key]).join(', ') + '?')) return
   clearExampleInputs()
-  if (batch.workflow) {
-    history.length = 0
-    options = { job: '', artifact: '' }
+  if (batch.workflow) replacingWorkflow()
+  if (batch.dockerfile) {
+    dockerPath.value = dockerName = batch.dockerfile.name
+    origins.binding = 'Filename only, assumed at workspace root'
   }
   for (const [key, { text, name }] of Object.entries(batch)) {
+    retained.delete(key)
+    origins[key] = 'Opened'
     supplied.add(key)
     data[key] = text
     names[key] = name
@@ -337,10 +401,52 @@ picker.onchange = () => {
   }
   loadExample(picker.value)
 }
+$('#new-trace').onclick = () => {
+  if (!custom || confirm('Start a new trace? All current inputs and edits will be cleared.')) loadExample('Blank inputs')
+}
+$('#discard').onclick = () => {
+  revision++
+  for (const key of retained.keys()) {
+    data[key] = ''
+    supplied.delete(key)
+    names[key] = defaultNames[key]
+    delete origins[key]
+    if (key === 'dockerfile') {
+      dockerName = null
+      dockerPath.value = ''
+    }
+  }
+  retained.clear()
+  invalidate()
+  openTab(tab)
+  $('#load').focus()
+}
+dockerPath.oninput = () => {
+  origins.binding = 'Path entered'
+  markCustom()
+  invalidate()
+}
 let replacingSource = false
+source.onbeforeinput = () => {
+  if (source.value && source.selectionStart === 0 && source.selectionEnd === source.value.length) replacingSource = true
+}
 source.oninput = e => {
-  if (replacingSource && e.inputType === 'insertFromPaste') clearExampleInputs()
+  const whole = replacingSource || !source.value || !data[tab]
+  const paste = e.inputType === 'insertFromPaste'
   replacingSource = false
+  if (whole) {
+    clearExampleInputs()
+    if (tab === 'workflow') replacingWorkflow()
+    if (tab === 'dockerfile') {
+      dockerName = null
+      dockerPath.value = ''
+    }
+    names[tab] = roles[tab]
+    origins[tab] = paste ? 'Pasted' : 'Typed'
+    retained.delete(tab)
+  } else if (origins[tab] !== 'Typed') {
+    origins[tab] = origins[tab] === 'Pasted' ? 'Pasted and edited' : 'Edited'
+  }
   data[tab] = source.value
   supplied.add(tab)
   if (tab === 'workflow') history.length = 0
@@ -348,18 +454,23 @@ source.oninput = e => {
   invalidate()
 }
 // Native maxlength silently pastes a prefix, which could change what gets traced.
-source.onpaste = file.onpaste = e => {
+source.onpaste = file.onpaste = dockerPath.onpaste = e => {
   const field = e.currentTarget
   const text = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n')
   const kept = field.value.length - (field.selectionEnd - field.selectionStart)
   replacingSource = false
-  if (kept + text.length > field.maxLength || text.includes('\x00') || (field === file && text.includes('\n'))) {
+  if (kept + text.length > field.maxLength || text.includes('\x00') || (field !== source && text.includes('\n'))) {
     e.preventDefault()
-    const limit = field === file ? 'one path up to 1,024 characters' : 'text up to 262,144 characters'
+    const limit = field !== source ? 'one path up to 1,024 characters' : 'text up to 262,144 characters'
     invalidate('Paste cancelled', 'Use ' + limit + '. The current inputs are unchanged.')
   } else replacingSource = field === source && !kept
 }
-file.oninput = () => { supplied.add('path'); markCustom(); invalidate() }
+file.oninput = () => {
+  supplied.add('path')
+  origins.path = 'Entered'
+  markCustom()
+  invalidate()
+}
 source.onscroll = syncScroll
 for (const btn of $$('[data-tab]')) btn.onclick = () => openTab(btn.dataset.tab)
 $('form').onsubmit = e => { e.preventDefault(); analyze() }

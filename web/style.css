@@ -1,8 +1,9 @@
 @font-face{font-family:Inter;src:url(npm:@fontsource-variable/inter/files/inter-latin-wght-normal.woff2);font-weight:100 900;font-display:swap}
 @font-face{font-family:Plex;src:url(npm:@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2);font-display:swap}
 :root {
-  --ink:#080e1c; --sub:#586476; --rule:#ccd5df; --teal:#008773; --green:#00a98b;
-  --red:#dc3d26; --amber:#956003; --mono:Plex,ui-monospace,monospace;
+  --ink:#080e1c; --sub:#586476; --rule:#ccd5df; --control:#778597; --focus:#164dbb;
+  --teal:#007767; --green:#008366; --red:#c63624; --amber:#956003;
+  --mono:Plex,ui-monospace,monospace;
   font: 16px Inter,Arial,sans-serif; color:var(--ink); background:#fcfdfe;
 }
 * {box-sizing:border-box}
@@ -13,7 +14,7 @@ input,textarea {background:transparent; min-width:0; border:none; outline:none}
 a,button,nav span.local,.logo,.file,.status,.actions,nav {display:inline-flex; align-items:center; gap:10px}
 button,a,select {cursor:pointer; text-decoration:none; transition:background .15s, color .15s}
 button,select,.file,dialog input {
-  border:1px solid #becad6; border-radius:9px; background:white;
+  border:1px solid var(--control); border-radius:9px; background:white;
   padding:0 17px; min-height:44px; font-weight:520;
 }
 button {justify-content:center}
@@ -22,9 +23,14 @@ button:hover,select:hover {background:#f3f7f8}
 .plain:hover,a:hover {color:var(--teal);background:transparent}
 .primary {background:var(--teal);color:white; font-weight:680; border-color:var(--teal);font-size:1.08rem}
 .primary:hover {background:#007261}
-button:focus-visible,select:focus-visible,a:focus-visible,dialog input:focus-visible,.file:focus-within,.editor:focus-within {
-  outline:3px solid #22bfa952;outline-offset:2px
+button:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible,
+dialog input:focus-visible,.file:focus-within,#source:focus-visible {
+  outline:3px solid var(--focus);outline-offset:2px
 }
+/* The editor clips its children. Keep focus inside the tabs and text area. */
+.tabs button:focus-visible {outline-offset:-6px}
+#source:focus-visible {outline-offset:-3px}
+input::placeholder,#source::placeholder {color:#586476;opacity:1}
 header {border-bottom:1px solid var(--rule);background:white}
 .top,.heading,.bar,.summary,footer {display:flex; align-items:center; justify-content:space-between}
 .top {max-width:1450px; margin:auto; padding:0 3.65%; min-height:68px}
@@ -54,14 +60,14 @@ form button.primary {padding:0 25px; font-size:1.17rem;gap:12px}
 }
 .blocked {--color:var(--red);--bg:#fff0eb}
 .unknown {--color:var(--amber);--bg:#fff6dd}
-.skipped {--color:#75818e;--bg:#f8fafc}
+.skipped {--color:#617083;--bg:#f8fafc}
 .pass {--color:var(--green)}
 .tile {
   width:var(--size); height:calc(var(--size)*.9);border-radius:11px; position:relative; display:grid;
   place-items:center; border:1.6px solid currentColor; color:var(--color); background:var(--bg);
 }
 .tile>svg {width:46%;height:auto;stroke-width:1.9}
-.skipped .tile {border-color:#aab6c3}
+.skipped .tile {border-color:var(--control)}
 .blocked .tile {background:linear-gradient(145deg,#fff7f4,#ffdfdb)}
 .hop[aria-pressed=true]:not(.blocked) .tile,.hop:hover .tile {box-shadow:0 0 0 3px color-mix(in srgb,var(--color) 13%,transparent)}
 .badge {
@@ -71,12 +77,13 @@ form button.primary {padding:0 25px; font-size:1.17rem;gap:12px}
 .badge svg {width:75%;height:auto;stroke-width:3}
 .blocked .badge {color:var(--red);background:white;border-color:var(--red);width:24px;height:24px;top:-10px}
 .hop b {font-weight:730;font-size:clamp(.94rem,1.43vw,1.22rem);letter-spacing:-.026em}
+.hop[aria-pressed=true] b {text-decoration:underline 2px var(--color);text-underline-offset:3px}
 .hop code {font:.96rem var(--mono); white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:94%;background:#f3f5f7;border:1px solid #e4e9ef;border-radius:6px;padding:2px 10px}
 .skipped code {color:var(--sub)}
 .hop:not(:last-child)::after,.hop:not(:last-child)::before {position:absolute;content:'';top:calc(var(--size)*.45);color:var(--color)}
 .hop:not(:last-child)::after {left:calc(50% + var(--size)*.65);width:calc(100% - var(--size)*1.3);border-top:2px dashed currentColor}
 .hop:not(:last-child)::before {width:7px;height:7px;left:calc(150% - var(--size)*.65 - 8px);transform:translateY(-3.5px) rotate(45deg);border:solid currentColor;border-width:2px 2px 0 0}
-.hop:not(.pass)::after,.hop:not(.pass)::before {color:#96a3b2}
+.hop:not(.pass)::after,.hop:not(.pass)::before {color:var(--control)}
 .workbench {display:grid;grid-template-columns:1.19fr 1fr;gap:18px}
 .bar {border-bottom:1px solid var(--rule);padding:0 13px;gap:6px}
 .tabs {display:flex; align-self:stretch;min-width:0}
@@ -85,7 +92,7 @@ form button.primary {padding:0 25px; font-size:1.17rem;gap:12px}
 #load {font-size:.875rem;gap:6px;min-height:32px;padding:0 11px;flex-shrink:0;border-radius:6px}
 .editor {display:flex;flex-direction:column;overflow:hidden}
 #origin {font-size:.84rem;color:var(--sub);padding:7px 14px;border-top:1px solid var(--rule)}
-#save:disabled {color:var(--sub);opacity:.65;cursor:default}
+#save:disabled {color:#657286;opacity:1;cursor:not-allowed}
 .code {display:flex;position:relative;flex:1;min-height:316px;font: .94rem/1.53 var(--mono);font-variant-ligatures:none}
 #gutter,#preview,#source {white-space:pre; font:inherit;tab-size:2;margin:0;padding:10px 0}
 #gutter {width:55px;position:absolute;inset:0 auto 0 0;text-align:right;padding-right:13px;color:#627187;border-right:1px solid #e4eaf0;overflow:hidden;user-select:none}
@@ -93,11 +100,11 @@ form button.primary {padding:0 25px; font-size:1.17rem;gap:12px}
 #preview,#source {position:absolute;inset:0;overflow:auto;width:100%;height:100%;border:0;resize:none;padding-inline:12px;scrollbar-gutter:stable}
 #preview {pointer-events:none;overflow:hidden}
 #source {color:transparent;caret-color:#101d31; -webkit-text-fill-color:transparent}
-#source::selection {background:#0d94eb40}
-#source::placeholder {-webkit-text-fill-color:#64748b}
+#source::selection {background:var(--focus);color:white;-webkit-text-fill-color:white}
+#source::placeholder {-webkit-text-fill-color:currentColor}
 #preview div {min-width:100%;width:fit-content}
 #preview .key {color:#1144c9}
-#preview .comment {color:#60738d}
+#preview .comment {color:#52657f}
 #preview .highlight {background:#ffdfdb; box-shadow:-8px 0 #ffdfdb; border-radius:3px}
 #preview .highlight.pass {background:#cbf7e9;box-shadow:-8px 0 #cbf7e9}
 #preview .highlight.unknown {background:#ffefb9;box-shadow:-8px 0 #ffefb9}
@@ -169,3 +176,16 @@ summary {cursor:pointer}
   .picker{width:44vw}
   .hop code{padding-inline:1px}
 }
+#inputs {padding:12px 16px;margin-bottom:18px;font-size:.9rem;line-height:1.55}
+#inputList {display:flex;flex-wrap:wrap;gap:4px 24px;color:var(--sub)}
+#inputList span {overflow-wrap:anywhere}
+#kept,.retained {color:#893a10}
+#kept,#binding {margin-top:8px}
+#discard {text-decoration:underline;min-height:28px}
+#binding {display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;font-weight:600}
+#dockerPath {border:1px solid var(--control);border-radius:6px;padding:8px 10px;flex:1 1 270px;font: .94rem var(--mono)}
+#dockerPath:focus-visible,#result h2:focus-visible {outline:3px solid var(--focus);outline-offset:2px}
+#new-trace {min-height:36px}
+@media(max-width:850px){nav span.local{display:none}}
+@media(max-width:480px){nav{gap:12px;font-size:.88rem}#guide svg{display:none}.top{padding-inline:3%}}
+@media(max-width:350px){.logo{font-size:1.1rem}.logo svg{width:37px}nav{gap:9px}}

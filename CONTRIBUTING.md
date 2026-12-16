@@ -8,12 +8,15 @@ to match. A sanitized example without a patch is welcome.
 
 ## Work locally
 
-Use Node.js 20 or newer. Run `npm ci`, `npm test` and `npm run build`.
+Use Node.js 20 or newer. Run `npm ci --include=dev`, `npm test` and `npm run build`.
+Run `npm run demo` to trace the fixture from `examples/git-context/`.
+Expect **BLOCKED** before replay and **PASS** after it.
 Open `dist/copyhop.html` to try the UI. `npm run test:glob` compares with the
 published Actions glob library on Linux. `npm run test:docker` opts into five
 local BuildKit builds. They only send generated fixtures to your Docker daemon.
 
 - `src/workflow.js` parses YAML and proposes small line edits.
+- `src/inputs.js` checks the selected Dockerfile path and retained inputs.
 - `src/artifact.js` models the upload and restore paths.
 - `src/docker.js` checks the effective ignore rules and direct COPY sources.
 - `src/index.js` links steps, jobs and paths.
@@ -36,13 +39,21 @@ workflow. Please keep changes focused and explain how you tested them.
 
 ## Check the standalone page
 
-After building, run `python3 scripts/check-browser.py` from the checkout
-if Python Playwright and Chromium are available. This optional QA tool loads
-the built HTML into offline browser contexts at two viewport sizes. It tests
-the example, two repairs, undo and file handling. Neither Python nor
-Playwright is required to build or use Copyhop.
+After building, run these optional Python Playwright checks from the checkout.
+Use Chromium for the browser and contrast checks, and Firefox for the project
+checks. The contrast script also accepts `--firefox`. Copyhop itself has no
+Python dependency.
 
-For a release, also test the actual download. With Python Playwright and its
+```sh
+python3 scripts/check-browser.py   # Examples, repair replay, undo and file handling
+python3 scripts/check-projects.py  # Switching workflows and handling retained inputs
+python3 scripts/check-contrast.py  # Text contrast and keyboard focus at two widths
+```
+
+For path changes, include a nested Dockerfile and a different file with the
+same name. Verify the trace cannot pass using inputs from the previous project.
+
+For a candidate, also test the packaged HTML. With Python Playwright and its
 Firefox test engine available, run `python3 scripts/check-download.py PATH`
 where PATH is the versioned HTML beside its matching `.sha256` file. This
 checks the digest against the README, renames the HTML in an otherwise empty
@@ -52,12 +63,11 @@ the first reported step, replay and undo, a late checkout and a pinned action.
 ## Prepare a local review build
 
 Before committing a candidate, update the version in the package and lockfile.
-Build the page and update both README download links, the verification
-commands and the digest from `sha256sum dist/copyhop.html`. Use a fixed
-release tag and matching asset names. The package step rejects stale links
-and checksums. The release assets for the browser are the versioned HTML
-and its companion `.html.sha256`. Keep the README on the previous public
-release until the new URLs have been verified without signing in.
+Build the page and update the README verification commands and both release
+links. Put the digest from `sha256sum dist/copyhop.html` on its own line.
+The package step checks the versioned HTML and `.html.sha256` links and
+rejects stale digests. Mark the links as future destinations during private
+review. Verify them without signing in before advertising public downloads.
 
 Use a fresh, clean Git checkout on Linux. Run `npm ci --include=dev`,
 `npm test`, `npm run demo` and `npm run package:local`. The last command

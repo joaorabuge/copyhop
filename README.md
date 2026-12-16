@@ -5,16 +5,18 @@
 Trace one generated file through GitHub Actions and Docker `COPY`.
 See where its path first goes wrong and try a suggested fix in memory.
 
-**[Download the offline HTML · 0.1.1-rc.2](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1-rc.2/copyhop-0.1.1-rc.2.html)** · [SHA-256 file](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1-rc.2/copyhop-0.1.1-rc.2.html.sha256)
+**Private offline preview · 0.1.1-rc.3**
 
-This preview is one self-contained file. No installation, npm, GitHub account
-or server is required. Save the HTML, verify it below, then open it in your
-browser. You can disconnect before opening it. Your workflows stay on your device.
+Open the supplied HTML in your browser after checking its digest. The file
+runs offline without installation, an account or a server. Analysis stays
+on your device. If you have the source, see the build instructions below.
 
-**SHA-256 for `copyhop-0.1.1-rc.2.html`**
+Future release links, unavailable during private review · [Offline HTML](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1-rc.3/copyhop-0.1.1-rc.3.html) · [SHA-256 file](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1-rc.3/copyhop-0.1.1-rc.3.html.sha256)
+
+**SHA-256 for `copyhop-0.1.1-rc.3.html`**
 
 ```text
-1026e149a16339fa5987cbd52f8a3a2726b58f89d8707c7dc6a84214ea860ebe
+9ea21d599e0353558d5c411202011cc5e172ce4f7f7a5a8f87aef6e841d75dc3
 ```
 
 <details>
@@ -23,11 +25,11 @@ browser. You can disconnect before opening it. Your workflows stay on your devic
 Save both files in the same folder and run this from that folder on Linux.
 
 ```sh
-sha256sum --check copyhop-0.1.1-rc.2.html.sha256
+sha256sum --check copyhop-0.1.1-rc.3.html.sha256
 ```
 
-On macOS, use `shasum -a 256 copyhop-0.1.1-rc.2.html`. In PowerShell, use
-`Get-FileHash -Algorithm SHA256 copyhop-0.1.1-rc.2.html`. Compare all 64
+On macOS, use `shasum -a 256 copyhop-0.1.1-rc.3.html`. In PowerShell, use
+`Get-FileHash -Algorithm SHA256 copyhop-0.1.1-rc.3.html`. Compare all 64
 characters with the digest above, ignoring letter case. Stop if it differs.
 If your browser blocks local files, follow your device policy.
 
@@ -58,9 +60,10 @@ Download        dist/app.js     release.yml:21
 Build context   BLOCKED         release.yml:22
 ```
 
-By default, `docker/build-push-action` builds from a Git reference. That
-snapshot cannot include this newly downloaded file. In this example the
-repository was already checked out, so the proposed change is one line.
+By default, `docker/build-push-action` reads a Git snapshot. It misses the
+newly downloaded version. **The build can still pass** if `COPY` finds an
+older tracked file at the same path. This example already checked out the
+repository, so the proposed change is one line.
 
 ```diff
        - uses: docker/build-push-action@v6
@@ -75,35 +78,41 @@ No runner, shell command or Docker build from your workflow is executed.
 
 ## Trace your own file
 
-In the browser choose **Blank inputs**. Open or drop your workflow,
-Dockerfile and effective ignore file onto the editor. Check the file names
-and roles. Enter the file's path **before upload** and click **Trace file**.
-Without an artifact transfer, use its location immediately before the build.
-Opening files or pasting over an entire example removes other sample inputs.
-A partial edit keeps the rest of the example. Save a copy before closing the tab.
+1. Select **New trace** when switching projects. Open, drop or paste the
+   workflow, Dockerfile and effective ignore rules. Check each tab's source.
+2. Confirm **Dockerfile path in runner workspace**. Browsers usually supply
+   only the filename. For a nested file or pasted text, enter the actual
+   workspace path, such as `docker/prod.Dockerfile`.
+3. Enter the generated file's workspace path **before upload**. Without a
+   transfer, use its path just before the build. Select **Trace file**.
+
+Replacing a workflow puts earlier Dockerfile and ignore inputs on hold.
+Reopen them or choose **Clear retained inputs** and supply the current files.
+Recheck the generated path if you reuse it across workflows.
+
+Reloading clears edits. **Save workflow** downloads the entire YAML, including
+any secrets. Check reports for identifying paths, filenames and job names
+before sharing.
 
 ## Build from source or use the CLI
 
-Use Git, Node.js 20+ and npm. The first install
-downloads packages from npm and needs development dependencies for the UI.
-No global npm packages, Docker daemon or GitHub credentials are required.
+From the supplied source directory, use Node.js 20+ and npm. The first
+install downloads packages from npm, including build tools for the UI.
 
 ```sh
-git clone https://github.com/joaorabuge/copyhop.git
-cd copyhop
 npm ci --include=dev
 npm run demo
 npm run build
 ```
 
 Look for **BLOCKED** followed by **PASS** in the terminal. Open
-`dist/copyhop.html` for the interactive version. The CLI and standalone
-page work offline after setup. Initial download time varies.
+`dist/copyhop.html` for the interactive version. Both work offline after setup.
 
-In a source checkout, try this command after installation.
+To repeat the demo with JSON output, start at the source root.
 
 ```sh
-node bin/copyhop.js dist/app.js --workflow examples/git-context/release.yml --dockerfile examples/git-context/Dockerfile --replay --json
+cd examples/git-context
+node ../../bin/copyhop.js dist/app.js --workflow release.yml --replay --json
 ```
 
 For another project, change into its build context root. Invoke the CLI
@@ -115,16 +124,17 @@ workspace. CLI input files use your host's paths.
 node /path/to/copyhop/bin/copyhop.js dist/app.js --workflow release.yml --job image --artifact site
 ```
 
-Use `--workflow -` to read YAML from standard input. Supply the actual
-`--dockerfile PATH` used by the build. It defaults to `Dockerfile`.
-Unless given `--ignore PATH`, the CLI looks for `<Dockerfile>.dockerignore`
-and then `.dockerignore` in the current directory. Use regular files for
-automatic selection and explicitly name only trusted symlinks.
+Use `--workflow -` to read YAML from standard input. The CLI defaults to
+`Dockerfile` in the build context. Pass `--dockerfile PATH` from that
+directory if the workflow selects another file. Copyhop checks the path
+against the workflow without opening paths from YAML. It looks for
+`<Dockerfile>.dockerignore` beside the selected file, then `.dockerignore`
+in the context root. Override both with `--ignore PATH`. Automatic selection
+requires regular files. Explicitly name only trusted symlinks.
 
-Copyhop reads the configuration as UTF-8 text. It never opens the generated
-path to find its contents. Analysis runs locally without executing input,
-contacting GitHub or starting Docker. Copied reports include file names and
-paths. Review them before sharing. The **GitHub** link opens an external site.
+Copyhop reads UTF-8 configuration text. It never opens the generated file,
+executes workflow commands, contacts GitHub or starts Docker during analysis.
+The **GitHub** link opens an external site.
 
 | Exit | Meaning |
 | --- | --- |
@@ -142,7 +152,7 @@ actually committed, omit `--replay`.
 ```js
 import { trace, applyFix } from './src/index.js'
 
-const input = { file: 'dist/app.js', workflow, dockerfile, ignore }
+const input = { file: 'dist/app.js', workflow, dockerfile, dockerfilePath: 'Dockerfile', ignore }
 const result = trace(input)
 if (result.fix) {
   const changed = applyFix(workflow, result.fix)
@@ -150,15 +160,16 @@ if (result.fix) {
 }
 ```
 
-Here `workflow`, `dockerfile` and `ignore` are strings containing source text.
-The engine uses one runtime dependency, the YAML parser.
+Here `workflow`, `dockerfile` and `ignore` contain source text. Set
+`dockerfilePath` to the corresponding workspace path. The report's `inputs`
+field records the selected sources and, when resolved, the expected path.
 
 ## What the result proves
 
 Copyhop models Linux paths and selected, statically resolvable Actions inputs.
 It assumes a regular file exists at the starting path and the selected steps run.
 A **pass** means at least one direct `COPY` selects that version of the file.
-Later stages, shell commands and the final image are outside this model.
+Docker may skip the matching stage. The final image may omit the file.
 Complex selectors and expressions can produce an unresolved result.
 Linux is the tested host. Native macOS and Windows checks are pending.
 A Windows or macOS workflow runner is outside the path model on every host.
