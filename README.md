@@ -13,7 +13,9 @@ to see the source line. Replay a proposed fix before spending another CI run.
 
 ## Try a failure in 30 seconds
 
-[Download the starter ZIP](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1/copyhop-0.1.1-starter.zip), extract it and open `START-HERE.html`. The app and example are included. Or [download just the standalone HTML](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1/copyhop-0.1.1.html) ([SHA-256 checksum](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1/copyhop-0.1.1.html.sha256)). Open it in your browser and choose **Replay fix**. Try **Two blockers** next: the first change reveals a second, independent path mismatch. No installation, account, or network connection is required once downloaded.
+**[Try Copyhop live in your browser →](https://joaorabuge.github.io/copyhop/)** No download, installation or account required. The demo opens on a broken build-context example: click **Replay fix**, then **Undo**. Workflow inputs stay in your browser.
+
+Prefer an offline copy? [Download the starter ZIP](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1/copyhop-0.1.1-starter.zip), extract it and open `START-HERE.html`. The app and example are included. Or [download just the standalone HTML](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1/copyhop-0.1.1.html) ([SHA-256 checksum](https://github.com/joaorabuge/copyhop/releases/download/v0.1.1/copyhop-0.1.1.html.sha256)). Open it in your browser and choose **Replay fix**. Try **Two blockers** next: the first change reveals a second, independent path mismatch. No installation, account, or network connection is required once downloaded.
 
 [Try one pilot case and leave written feedback](https://github.com/joaorabuge/copyhop/issues/1). A GitHub account is needed only to comment.
 
